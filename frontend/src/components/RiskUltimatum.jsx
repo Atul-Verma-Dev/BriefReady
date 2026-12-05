@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import GlowButton, { buttonStyles } from "./ui/GlowButton";
 import { cn } from "../lib/utils";
+import { isLocalOrigin } from "../lib/clientLink";
 import { healthBand } from "../lib/health";
 
 export default function RiskUltimatum({
@@ -208,10 +209,17 @@ export default function RiskUltimatum({
                   </GlowButton>
                 )}
               </div>
-              <p className="mt-2 flex items-center gap-1.5 text-[9.5px] leading-relaxed text-ink-500">
-                <Zap className="h-2.5 w-2.5 text-accent-amber/70" />
-                Answers merge into this notebook automatically.
-              </p>
+              {isLocalOrigin() ? (
+                <p className="mt-2 flex items-start gap-1.5 text-[9.5px] leading-relaxed text-accent-amber/85">
+                  <AlertTriangle className="mt-0.5 h-2.5 w-2.5 shrink-0" />
+                  Local URL only — set VITE_PUBLIC_APP_URL to a public address before sending it.
+                </p>
+              ) : (
+                <p className="mt-2 flex items-center gap-1.5 text-[9.5px] leading-relaxed text-ink-500">
+                  <Zap className="h-2.5 w-2.5 text-accent-amber/70" />
+                  Answers merge into this notebook automatically.
+                </p>
+              )}
             </div>
           ) : ready ? (
             <div className="grid gap-2 sm:grid-cols-[1.25fr_1fr]">

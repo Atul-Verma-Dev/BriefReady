@@ -14,6 +14,9 @@ from ..models import (
 )
 
 router = APIRouter()
+# Mounted at /api/projects so the public missing-details endpoint sits beside the
+# authenticated project routes without inheriting any session dependency.
+details_router = APIRouter()
 
 
 async def _by_token(repo, token: str) -> dict:
@@ -26,6 +29,46 @@ async def _by_token(repo, token: str) -> dict:
     if not record:
         raise HTTPException(status_code=404, detail="This client link is not valid.")
     return record
+
+
+async def _by_public_id(repo, identifier: str) -> dict:
+    """Resolve a client token or a project UUID without requiring a session."""
+    record = await repo.get_by_token(identifier)
+    if record:
+        return record
+    try:
+        UUID(identifier)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="This client link is not valid.") from exc
+    record = await repo.get(identifier)
+    if not record:
+        raise HTTPException(status_code=404, detail="This client link is not valid.")
+    return record
+
+
+@details_router.get("/{identifier}/missing-details")
+async def public_missing_details(identifier: str, repo=Depends(get_repository)) -> dict:
+    """Public, read-only view of the missing scope variables for a client link."""
+    record = await _by_public_id(repo, identifier)
+    view = build_analysis_view(record)
+    if not view:
+        raise HTTPException(
+            status_code=409,
+            detail="This brief is still being scoped. Ask your freelancer to resend the link.",
+        )
+    missing = [
+        question for question in questions_for_client(record) if question.get("kind") == "missing"
+    ]
+    return {
+        "project_id": str(record.get("id")),
+        "title": record.get("title") or "Project brief",
+        "client_name": record.get("client_name") or "Unnamed client",
+        "status": record.get("status") or "drafting",
+        "health_score": view["health_score"],
+        "missing": missing,
+        "total_missing": len(missing),
+        "answered_count": view["answered_count"],
+    }
 
 
 @router.get("/{token}", response_model=PublicBrief)

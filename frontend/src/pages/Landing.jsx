@@ -447,7 +447,7 @@ export default function Landing() {
                 Scope intelligence for freelancers
               </span>
               <span className="rounded-full border border-white/[0.07] bg-white/[0.02] px-2.5 py-1 font-mono text-[8.5px] uppercase tracking-[0.14em] text-ink-400">
-                Round 2 · closed loop
+                Scope risk · closed loop
               </span>
             </motion.div>
 
@@ -1005,10 +1005,13 @@ export default function Landing() {
                 Scope intelligence for freelancers. Turn ambiguous client messages into signed,
                 defensible work.
               </p>
-              <div className="mt-3 flex items-center gap-1.5 text-[9.5px] text-ink-500">
+              <Link
+                to="/system-status"
+                className="mt-3 inline-flex items-center gap-1.5 text-[9.5px] text-ink-500 transition hover:text-white"
+              >
                 <span className="h-1.5 w-1.5 rounded-full bg-accent-lime" />
-                Built for the 72-hour Round 2 sprint
-              </div>
+                All systems nominal · view telemetry
+              </Link>
             </div>
 
             <div>
@@ -1026,6 +1029,12 @@ export default function Landing() {
                 <a href="#faq" className="block text-[11px] text-ink-300 transition hover:text-white">
                   FAQ
                 </a>
+                <Link
+                  to="/system-status"
+                  className="block text-[11px] text-ink-300 transition hover:text-white"
+                >
+                  System status
+                </Link>
               </div>
             </div>
 

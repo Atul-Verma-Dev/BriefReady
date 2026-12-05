@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowUpRight, Check, Copy, ExternalLink, Link2, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Check, Copy, ExternalLink, Link2, Sparkles } from "lucide-react";
 import Modal from "./ui/Modal";
 import Avatar from "./ui/Avatar";
 import StatusPill from "./ui/StatusPill";
 import GlowButton from "./ui/GlowButton";
+import { clientQaUrl, isLocalOrigin, publicOrigin } from "../lib/clientLink";
 import { copyText, timeAgo } from "../lib/utils";
 import { useToast } from "./Toast";
 
@@ -13,7 +14,8 @@ export default function LinksModal({ open, onClose, projects = [] }) {
   const navigate = useNavigate();
   const [copiedId, setCopiedId] = useState(null);
   const timers = useRef(new Map());
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = publicOrigin;
+  const localOnly = isLocalOrigin();
 
   useEffect(
     () => () => {
@@ -24,7 +26,7 @@ export default function LinksModal({ open, onClose, projects = [] }) {
   );
 
   async function copyLink(project) {
-    const url = `${origin}/q/${project.client_token}`;
+    const url = clientQaUrl(project.client_token);
     const ok = await copyText(url);
     if (!ok) {
       toast({ title: "Copy blocked", description: "Select the link and copy manually.", type: "error" });
@@ -55,6 +57,18 @@ export default function LinksModal({ open, onClose, projects = [] }) {
           </div>
         </div>
 
+        {localOnly && (
+          <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-accent-amber/25 bg-accent-amber/[0.06] px-3 py-2.5">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-amber" />
+            <p className="text-[10.5px] leading-relaxed text-accent-amber/90">
+              These links point at <span className="font-mono">{origin}</span>, so they only open on
+              this computer. Set <span className="font-mono">VITE_PUBLIC_APP_URL</span> to a public URL
+              (or tunnel) in <span className="font-mono">frontend/.env</span> and restart the dev server
+              before sending them to a client.
+            </p>
+          </div>
+        )}
+
         <div className="space-y-2">
           {projects.length === 0 && (
             <div className="rounded-2xl border border-dashed border-white/[0.09] px-4 py-10 text-center">
@@ -66,7 +80,7 @@ export default function LinksModal({ open, onClose, projects = [] }) {
 
           {projects.map((project) => {
             const ready = Boolean(project.analysis && project.question_count > 0);
-            const url = `${origin}/q/${project.client_token}`;
+            const url = clientQaUrl(project.client_token);
             const bandHealth =
               typeof project.health_score === "number"
                 ? `${project.health_score}/100`

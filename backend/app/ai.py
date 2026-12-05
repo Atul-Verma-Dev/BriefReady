@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -11,12 +12,15 @@ from pydantic import ValidationError
 from .analysis import compute_health, utc_iso
 from .config import settings
 from .models import AIExtraction
+from .telemetry import record_analysis_event
 
 logger = logging.getLogger(__name__)
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-SYSTEM_PROMPT = """You are BriefReady's senior scope-risk analyst. You protect freelancers and small agencies from unpaid scope creep.
+SYSTEM_PROMPT = """You are a strict data extraction engine. Output ONLY valid JSON matching the schema. No markdown formatting, no prose.
+
+You are BriefReady's senior scope-risk analyst. You protect freelancers and small agencies from unpaid scope creep.
 
 Read the client brief and return ONE JSON object. No markdown, no commentary, no code fences.
 
@@ -91,6 +95,15 @@ class _ModelUnavailable(Exception):
     """Raised when Groq reports a retired or unknown model id."""
 
 
+class _SchemaValidationError(Exception):
+    """Raised when every model candidate returned JSON that failed Pydantic."""
+
+    def __init__(self, message: str, *, model: str | None, attempts: int) -> None:
+        super().__init__(message)
+        self.model = model
+        self.attempts = attempts
+
+
 def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
@@ -117,6 +130,7 @@ def _question(label: str, question: str, why: str, severity: str) -> dict[str, s
 
 def _model_candidates() -> list[str]:
     candidates = [
+        "openai/gpt-oss-120b",
         settings.groq_model,
         settings.groq_fallback_model,
         "llama-3.3-70b-versatile",
@@ -157,7 +171,7 @@ async def _post_groq(
         json={
             "model": model,
             "messages": messages,
-            "temperature": 0.15,
+            "temperature": 0.0,
             "max_tokens": 1900,
             "response_format": {"type": "json_object"},
         },
@@ -191,7 +205,8 @@ async def _post_groq(
     return content
 
 
-async def _groq_extract(brief: str) -> tuple[AIExtraction, str]:
+async def _groq_extract(brief: str) -> tuple[AIExtraction, str, int, bool]:
+    """Return (extraction, model, validation_failures, recovered_after_repair)."""
     base_messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
@@ -200,9 +215,12 @@ async def _groq_extract(brief: str) -> tuple[AIExtraction, str]:
         },
     ]
     last_error: Exception | None = None
+    last_model: str | None = None
+    validation_failures = 0
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=15.0)) as client:
         for model in _model_candidates():
+            last_model = model
             messages = list(base_messages)
             for attempt in range(2):
                 try:
@@ -219,9 +237,16 @@ async def _groq_extract(brief: str) -> tuple[AIExtraction, str]:
                 try:
                     payload = _extract_json(content)
                     extraction = AIExtraction.model_validate(payload)
-                    return extraction, model
+                    return extraction, model, validation_failures, attempt > 0
                 except (json.JSONDecodeError, ValidationError, ValueError) as exc:
                     last_error = exc
+                    validation_failures += 1
+                    logger.warning(
+                        "Pydantic rejected the %s response (%s/2): %s",
+                        model,
+                        attempt + 1,
+                        str(exc)[:400],
+                    )
                     if attempt == 0:
                         messages = base_messages + [
                             {"role": "assistant", "content": content[:6000]},
@@ -236,9 +261,14 @@ async def _groq_extract(brief: str) -> tuple[AIExtraction, str]:
                             },
                         ]
                         continue
-                    logger.warning("Groq validation failed after repair: %s", exc)
                     break
 
+    if validation_failures:
+        raise _SchemaValidationError(
+            f"Groq extraction failed schema validation: {last_error}",
+            model=last_model,
+            attempts=validation_failures,
+        )
     raise RuntimeError(f"Groq extraction failed: {last_error}")
 
 
@@ -568,21 +598,66 @@ def heuristic_extraction(brief: str) -> AIExtraction:
     )
 
 
-async def analyze_brief(brief: str) -> dict[str, Any]:
+async def analyze_brief(
+    brief: str,
+    repo: Any = None,
+    brief_words: int = 0,
+) -> dict[str, Any]:
     clean = (brief or "").strip()
     if len(clean) < 20:
         raise ValueError("Paste at least a sentence or two of the client brief.")
 
+    words = brief_words or len(clean.split())
+    started = time.perf_counter()
+
     if settings.groq_api_key:
         try:
-            extraction, model = await _groq_extract(clean)
-            logger.info("Groq extraction succeeded with %s", model)
-            return _finalise(extraction, engine="groq", model=model)
+            extraction, model, failures, repaired = await _groq_extract(clean)
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            logger.info("Groq extraction succeeded with %s in %sms", model, latency_ms)
+            await record_analysis_event(
+                repo,
+                engine="groq",
+                model=model,
+                latency_ms=latency_ms,
+                validation_failed=failures > 0,
+                repaired=repaired,
+                brief_words=words,
+            )
+            result = _finalise(extraction, engine="groq", model=model)
+            result["latency_ms"] = latency_ms
+            result["validation_failures"] = failures
+            return result
+        except _SchemaValidationError as exc:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            logger.error(
+                "Returning the safe fallback state after %s schema validation failure(s): %s",
+                exc.attempts,
+                exc,
+            )
+            await record_analysis_event(
+                repo,
+                engine="groq",
+                model=exc.model,
+                latency_ms=latency_ms,
+                validation_failed=True,
+                brief_words=words,
+            )
         except Exception as exc:  # noqa: BLE001 - deterministic fallback is a feature
             logger.warning("Groq extraction unavailable, using local risk model: %s", exc)
 
-    return _finalise(
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    await record_analysis_event(
+        repo,
+        engine="heuristic",
+        model="briefready-rules-v1",
+        latency_ms=latency_ms,
+        brief_words=words,
+    )
+    result = _finalise(
         heuristic_extraction(clean),
         engine="heuristic",
         model="briefready-rules-v1",
     )
+    result["latency_ms"] = latency_ms
+    return result

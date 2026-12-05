@@ -49,6 +49,10 @@ class MemoryRepository:
 
     def __init__(self) -> None:
         self._records: dict[str, dict[str, Any]] = {}
+        self._events: list[dict[str, Any]] = []
+        self._names: dict[str, str] = {}
+        self._accounts: dict[str, str] = {}
+        self._session_emails: dict[str, str] = {}
 
     async def connect(self) -> None:
         return None
@@ -103,7 +107,13 @@ class MemoryRepository:
                 count += 1
         return count
 
+    async def set_session_email(self, session_id: str, email: str) -> None:
+        self._session_emails[str(session_id)] = email
+
     async def email_for_session(self, session_id: str) -> str | None:
+        stored = self._session_emails.get(str(session_id))
+        if stored:
+            return stored
         candidates = [
             record
             for record in self._records.values()
@@ -111,6 +121,45 @@ class MemoryRepository:
         ]
         candidates.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
         return candidates[0]["freelancer_email"] if candidates else None
+
+    async def attach_name(self, session_id: str, name: str) -> int:
+        self._names[str(session_id)] = name
+        count = 0
+        stamp = iso(utcnow())
+        for record in self._records.values():
+            if str(record.get("session_id")) == str(session_id):
+                record["freelancer_name"] = name
+                record["updated_at"] = stamp
+                count += 1
+        return count
+
+    async def name_for_session(self, session_id: str) -> str | None:
+        stored = self._names.get(str(session_id))
+        if stored:
+            return stored
+        candidates = [
+            record
+            for record in self._records.values()
+            if str(record.get("session_id")) == str(session_id) and record.get("freelancer_name")
+        ]
+        candidates.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+        return candidates[0]["freelancer_name"] if candidates else None
+
+    async def name_for_email(self, email: str) -> str | None:
+        return self._accounts.get(str(email).lower())
+
+    async def save_name_for_email(self, email: str, name: str) -> None:
+        self._accounts[str(email).lower()] = name
+
+    async def record_analysis_event(self, event: dict[str, Any]) -> None:
+        self._events.insert(0, deepcopy(event))
+        del self._events[5000:]
+
+    async def list_analysis_events(self, limit: int = 5000) -> list[dict[str, Any]]:
+        return deepcopy(self._events[:limit])
+
+    async def count_projects(self) -> int:
+        return len(self._records)
 
 
 class PostgresRepository:
@@ -296,8 +345,27 @@ class PostgresRepository:
             )
         return len(rows)
 
+    async def set_session_email(self, session_id: str, email: str) -> None:
+        async with self.pool.acquire() as connection:
+            await connection.execute(
+                """
+                INSERT INTO sessions (session_id, email, updated_at)
+                VALUES ($1, $2, now())
+                ON CONFLICT (session_id) DO UPDATE
+                SET email = EXCLUDED.email, updated_at = now()
+                """,
+                UUID(session_id),
+                email,
+            )
+
     async def email_for_session(self, session_id: str) -> str | None:
         async with self.pool.acquire() as connection:
+            stored = await connection.fetchval(
+                "SELECT email FROM sessions WHERE session_id = $1",
+                UUID(session_id),
+            )
+            if stored:
+                return stored
             return await connection.fetchval(
                 """
                 SELECT freelancer_email FROM projects
@@ -307,6 +375,91 @@ class PostgresRepository:
                 """,
                 UUID(session_id),
             )
+
+    async def attach_name(self, session_id: str, name: str) -> int:
+        async with self.pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                UPDATE projects
+                SET freelancer_name = $1, updated_at = now()
+                WHERE session_id = $2
+                RETURNING id
+                """,
+                name,
+                UUID(session_id),
+            )
+        return len(rows)
+
+    async def name_for_session(self, session_id: str) -> str | None:
+        async with self.pool.acquire() as connection:
+            return await connection.fetchval(
+                """
+                SELECT freelancer_name FROM projects
+                WHERE session_id = $1 AND freelancer_name IS NOT NULL
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """,
+                UUID(session_id),
+            )
+
+    async def name_for_email(self, email: str) -> str | None:
+        async with self.pool.acquire() as connection:
+            return await connection.fetchval(
+                "SELECT name FROM accounts WHERE email = $1",
+                email,
+            )
+
+    async def save_name_for_email(self, email: str, name: str) -> None:
+        async with self.pool.acquire() as connection:
+            await connection.execute(
+                """
+                INSERT INTO accounts (email, name, updated_at)
+                VALUES ($1, $2, now())
+                ON CONFLICT (email) DO UPDATE
+                SET name = EXCLUDED.name, updated_at = now()
+                """,
+                email,
+                name,
+            )
+
+    async def record_analysis_event(self, event: dict[str, Any]) -> None:
+        async with self.pool.acquire() as connection:
+            await connection.execute(
+                """
+                INSERT INTO analysis_events (
+                    engine, model, latency_ms, validation_failed, repaired, brief_words, created_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+                """,
+                event.get("engine") or "unknown",
+                event.get("model"),
+                int(event.get("latency_ms") or 0),
+                bool(event.get("validation_failed")),
+                bool(event.get("repaired")),
+                int(event.get("brief_words") or 0),
+                _to_dt(event.get("created_at")) or utcnow(),
+            )
+
+    async def list_analysis_events(self, limit: int = 5000) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT created_at, engine, model, latency_ms, validation_failed, repaired, brief_words
+                FROM analysis_events
+                ORDER BY created_at DESC
+                LIMIT $1
+                """,
+                limit,
+            )
+        events = []
+        for row in rows:
+            event = dict(row)
+            event["created_at"] = iso(event.get("created_at"))
+            events.append(event)
+        return events
+
+    async def count_projects(self) -> int:
+        async with self.pool.acquire() as connection:
+            return int(await connection.fetchval("SELECT count(*) FROM projects") or 0)
 
 
 async def build_repository(database_url: str | None) -> Any:

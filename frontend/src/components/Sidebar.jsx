@@ -1,5 +1,6 @@
 import { Link, useNavigate } from "react-router-dom";
 import {
+  Activity,
   Briefcase,
   House,
   LayoutGrid,
@@ -30,6 +31,7 @@ export default function Sidebar({
   onPipeline,
   onOpenLinks,
   email,
+  name,
   onOpenAuth,
 }) {
   const navigate = useNavigate();
@@ -166,10 +168,10 @@ export default function Sidebar({
             <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-3">
               <Avatar name={email} size="sm" glow />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[11.5px] font-medium text-white">{email}</p>
-                <p className="mt-0.5 flex items-center gap-1 text-[10px] text-accent-lime/90">
-                  <span className="h-1 w-1 rounded-full bg-accent-lime" />
-                  Verified session
+                <p className="truncate text-[11.5px] font-medium text-white">{name || email}</p>
+                <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-accent-lime/90">
+                  <span className="h-1 w-1 shrink-0 rounded-full bg-accent-lime" />
+                  <span className="truncate">{name ? email : "Verified session"}</span>
                 </p>
               </div>
               <ShieldCheck className="h-4 w-4 shrink-0 text-accent-lime/70" />
@@ -200,6 +202,13 @@ export default function Sidebar({
             <Link to="/" className="inline-flex items-center gap-1 transition hover:text-white">
               <House className="h-3 w-3" />
               Website
+            </Link>
+            <Link
+              to="/system-status"
+              className="inline-flex items-center gap-1 transition hover:text-white"
+            >
+              <Activity className="h-3 w-3" />
+              System status
             </Link>
             <span className="inline-flex items-center gap-1.5">
               <span className="status-dot bg-accent-lime/80" />

@@ -28,7 +28,7 @@ import GlowButton from "../components/ui/GlowButton";
 import RadialGauge from "../components/ui/RadialGauge";
 import { useAuth } from "../components/AuthProvider";
 import { api } from "../lib/api";
-import { cn, greeting, timeAgo } from "../lib/utils";
+import { cn, timeAgo } from "../lib/utils";
 import { healthBand, statusMeta } from "../lib/health";
 import { shortSession, sessionId } from "../lib/session";
 import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
@@ -97,7 +97,7 @@ function PipelineSkeleton() {
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { email, openAuth } = useAuth();
+  const { email, name, openAuth } = useAuth();
 
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -238,7 +238,7 @@ export default function Dashboard() {
       });
   }, [projects]);
 
-  const displayName = email ? email.split("@")[0].replace(/[._-]/g, " ") : "freelancer";
+  const workspaceLabel = name ? `${name}'s Workspace` : "Freelancer Workspace";
   const attentionCount =
     projects.filter(
       (project) =>
@@ -268,6 +268,7 @@ export default function Dashboard() {
         onPipeline={scrollToPipeline}
         onOpenLinks={() => setLinksOpen(true)}
         email={email}
+        name={name}
         onOpenAuth={openAuth}
       />
 
@@ -301,8 +302,7 @@ export default function Dashboard() {
               )}
             </div>
             <h1 className="mt-4 text-[33px] font-semibold leading-[1.05] tracking-[-0.045em] text-white sm:text-[42px]">
-              {greeting()},{" "}
-              <span className="capitalize text-ink-300">{displayName}</span>
+              {workspaceLabel}
             </h1>
             <p className="mt-2.5 max-w-[560px] text-[12.5px] leading-relaxed text-ink-300 sm:text-[13px]">
               {projects.length === 0 && !loading
@@ -608,7 +608,7 @@ export default function Dashboard() {
           </div>
 
           <div className="flex flex-col gap-4 xl:col-span-4">
-            <Spotlight className="aurora-card noise relative overflow-hidden rounded-2xl border border-white/[0.08] p-5">
+            <Spotlight className="aurora-card noise relative rounded-2xl border border-white/[0.08] p-5" clip={false}>
               <div className="flex items-center justify-between">
                 <div>
                   <p className="label-caps">Portfolio clarity</p>

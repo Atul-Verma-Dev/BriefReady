@@ -5,6 +5,14 @@
  */
 export const TOXIC_RULES = [
   {
+    id: "fixed-price",
+    label: "Fixed price anchor",
+    severity: "medium",
+    pattern: /(?:[$€£]\s?\d[\d,]*(?:\.\d+)?)/,
+    why: "A single number with no deliverable list becomes the ceiling for everything the client can imagine.",
+    ask: "What exactly is included for that number, and what triggers a change order?",
+  },
+  {
     id: "urgency",
     label: "Compressed timeline",
     severity: "high",
@@ -108,7 +116,7 @@ export const TOXIC_RULES = [
     label: "Borrowed reference",
     severity: "medium",
     pattern:
-      /\b(?:like|similar to|inspired by|same as|just like)\s+[A-Z][A-Za-z0-9.&'-]{2,}/,
+      /\b(?:like|similar to|inspired by|same as|just like|the next)\s+[A-Z][A-Za-z0-9.&'-]{2,}/,
     why: "A logo is not a spec. References need to be translated into concrete requirements.",
     ask: "Which exact elements of that reference do you want, and which should we deliberately avoid?",
   },
@@ -221,28 +229,6 @@ export function detectRisks(text = "") {
   return kept;
 }
 
-export function segmentBrief(text = "", hits = []) {
-  if (!text) return [];
-  const segments = [];
-  let cursor = 0;
-  hits.forEach((hit, index) => {
-    if (hit.start > cursor) {
-      segments.push({ type: "text", value: text.slice(cursor, hit.start), key: `t-${index}` });
-    }
-    segments.push({
-      type: "risk",
-      value: text.slice(hit.start, hit.end),
-      key: `r-${index}`,
-      rule: hit.rule,
-    });
-    cursor = hit.end;
-  });
-  if (cursor < text.length) {
-    segments.push({ type: "text", value: text.slice(cursor), key: "tail" });
-  }
-  return segments;
-}
-
 export function riskSummary(hits = []) {
   const counts = new Map();
   for (const hit of hits) {
@@ -252,3 +238,22 @@ export function riskSummary(hits = []) {
   }
   return [...counts.values()].sort((a, b) => b.count - a.count);
 }
+
+/** Handwritten red margin notes, one per flagged pattern. */
+export const MARGIN_NOTES = {
+  urgency: "COMPRESSED TIMELINE",
+  underestimation: "SCOPE UNDEFINED",
+  clone: "SCOPE UNDEFINED",
+  "flexible-budget": "PRICE MISSING",
+  revisions: "UNBOUNDED REVISIONS",
+  subjective: "NEEDS CLARIFICATION",
+  "deferred-payment": "UNPAID RISK",
+  "scope-creep": "SCOPE CREEP",
+  undecided: "UNDECIDED",
+  "budget-pressure": "BUDGET RISK",
+  "no-spec": "NO SPEC",
+  "borrowed-reference": "AMBIGUOUS REFERENCE",
+  tweaks: "CREEP RISK",
+  "ownership-gap": "OWNERSHIP GAP",
+  "skip-qa": "UNPRICED QA",
+};

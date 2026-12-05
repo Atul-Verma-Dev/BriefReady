@@ -97,6 +97,8 @@ export const api = {
       body: { email, code },
       timeout: 20000,
     }),
+  saveName: (name) =>
+    request("/auth/name", { method: "POST", body: { name }, timeout: 12000 }),
 
   listProjects: (signal) => request("/projects", { signal }),
   createProject: (payload) =>
@@ -114,8 +116,12 @@ export const api = {
   shareProject: (id) => request(`/projects/${id}/share`, { method: "POST" }),
   acceptProject: (id) => request(`/projects/${id}/accept`, { method: "POST" }),
 
+  telemetry: () => request("/telemetry", { auth: false, timeout: 12000 }),
+
   getPublicBrief: (token) =>
     request(`/public/${token}`, { auth: false, timeout: 20000 }),
+  getMissingDetails: (identifier) =>
+    request(`/projects/${identifier}/missing-details`, { auth: false, timeout: 20000 }),
   submitPublicAnswers: (token, answers, respondentEmail) =>
     request(`/public/${token}/answers`, {
       method: "POST",

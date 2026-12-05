@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+MODEL_FAMILY = "gpt-oss"
+EVENT_LIMIT = 5000
+
+
+async def record_analysis_event(
+    repo: Any,
+    *,
+    engine: str,
+    model: str | None,
+    latency_ms: int,
+    validation_failed: bool = False,
+    repaired: bool = False,
+    brief_words: int = 0,
+) -> None:
+    """Persist one analysis attempt. Telemetry must never break an extraction."""
+    if repo is None:
+        return
+    event = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "engine": engine or "unknown",
+        "model": model,
+        "latency_ms": max(0, int(latency_ms)),
+        "validation_failed": bool(validation_failed),
+        "repaired": bool(repaired),
+        "brief_words": max(0, int(brief_words)),
+    }
+    try:
+        await repo.record_analysis_event(event)
+    except Exception as exc:  # noqa: BLE001 - telemetry is best-effort
+        logger.warning("Could not persist telemetry event: %s", exc)
+
+
+def _percentile(values: list[int], fraction: float) -> int:
+    if not values:
+        return 0
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * fraction)))
+    return int(ordered[index])
+
+
+def _day(value: Any) -> str:
+    text = str(value or "")
+    return text[:10] if len(text) >= 10 else "unknown"
+
+
+async def telemetry_snapshot(repo: Any) -> dict[str, Any]:
+    events: list[dict[str, Any]] = []
+    total_projects = 0
+    if repo is not None:
+        try:
+            events = list(await repo.list_analysis_events(EVENT_LIMIT))
+            total_projects = int(await repo.count_projects())
+        except Exception as exc:  # noqa: BLE001 - dashboard should degrade, not crash
+            logger.warning("Telemetry read failed: %s", exc)
+
+    primary = [event for event in events if MODEL_FAMILY in str(event.get("model") or "")]
+    groq_events = [event for event in events if event.get("engine") == "groq"]
+    latency_source = primary or groq_events
+    latencies = [int(event.get("latency_ms") or 0) for event in latency_source]
+
+    total = len(events)
+    validation_failures = sum(1 for event in events if event.get("validation_failed"))
+    repaired = sum(1 for event in events if event.get("repaired"))
+    heuristic = sum(1 for event in events if event.get("engine") == "heuristic")
+    groq = len(groq_events)
+
+    models: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"model": "", "runs": 0, "latency_total": 0, "failures": 0}
+    )
+    for event in events:
+        key = str(event.get("model") or "local-fallback")
+        entry = models[key]
+        entry["model"] = key
+        entry["runs"] += 1
+        entry["latency_total"] += int(event.get("latency_ms") or 0)
+        if event.get("validation_failed"):
+            entry["failures"] += 1
+
+    model_rows = [
+        {
+            "model": entry["model"],
+            "runs": entry["runs"],
+            "avg_latency_ms": round(entry["latency_total"] / entry["runs"]) if entry["runs"] else 0,
+            "failures": entry["failures"],
+        }
+        for entry in models.values()
+    ]
+    model_rows.sort(key=lambda row: row["runs"], reverse=True)
+
+    today = datetime.now(timezone.utc).date()
+    buckets: dict[str, dict[str, int]] = {}
+    for offset in range(6, -1, -1):
+        day = (today - timedelta(days=offset)).isoformat()
+        buckets[day] = {"date": day, "analyses": 0, "failures": 0}
+    for event in events:
+        day = _day(event.get("created_at"))
+        if day in buckets:
+            buckets[day]["analyses"] += 1
+            if event.get("validation_failed"):
+                buckets[day]["failures"] += 1
+
+    primary_failures = sum(1 for event in primary if event.get("validation_failed"))
+    last_event = events[0].get("created_at") if events else None
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "model_family": MODEL_FAMILY,
+        "total_briefs": total_projects,
+        "total_analyses": total,
+        "avg_latency_ms": round(sum(latencies) / len(latencies)) if latencies else None,
+        "p95_latency_ms": _percentile(latencies, 0.95) if latencies else None,
+        "validation_failures": primary_failures if primary else validation_failures,
+        "hallucination_catch_rate": (
+            round((validation_failures / total) * 1000) / 10 if total else 0.0
+        ),
+        "primary_success_rate": (
+            round(((len(primary) - primary_failures) / len(primary)) * 1000) / 10
+            if primary
+            else None
+        ),
+        "repaired_responses": repaired,
+        "groq_runs": groq,
+        "fallback_runs": heuristic,
+        "primary_runs": len(primary),
+        "last_analysis_at": last_event,
+        "models": model_rows[:6],
+        "trend": list(buckets.values()),
+    }

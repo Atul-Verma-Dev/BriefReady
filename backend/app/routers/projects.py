@@ -142,7 +142,9 @@ async def analyze_project(
         )
 
     try:
-        analysis = await analyze_brief(brief)
+        analysis = await analyze_brief(
+            brief, repo=repo, brief_words=len(brief.split())
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - never 500 the demo on an AI outage

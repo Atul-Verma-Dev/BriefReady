@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS projects (
     id                  UUID PRIMARY KEY,
     session_id          UUID NOT NULL,
     freelancer_email    TEXT,
+    freelancer_name     TEXT,
     title               TEXT NOT NULL DEFAULT 'Untitled brief',
     client_name         TEXT NOT NULL DEFAULT 'Unnamed client',
     status              TEXT NOT NULL DEFAULT 'drafting',
@@ -17,6 +18,37 @@ CREATE TABLE IF NOT EXISTS projects (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Idempotent upgrade for sessions created before display names existed.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS freelancer_name TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_projects_session ON projects (session_id);
 CREATE INDEX IF NOT EXISTS idx_projects_token ON projects (client_token);
 CREATE INDEX IF NOT EXISTS idx_projects_email ON projects (freelancer_email);
+
+-- A claimed session keeps its email even before (or without) a project.
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id          UUID PRIMARY KEY,
+    email               TEXT NOT NULL,
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Display names survive even before a workspace owns its first brief.
+CREATE TABLE IF NOT EXISTS accounts (
+    email               TEXT PRIMARY KEY,
+    name                TEXT NOT NULL,
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Analysis telemetry. Public-safe aggregates are exposed on /api/telemetry.
+CREATE TABLE IF NOT EXISTS analysis_events (
+    id                  BIGSERIAL PRIMARY KEY,
+    engine              TEXT NOT NULL DEFAULT 'unknown',
+    model               TEXT,
+    latency_ms          INTEGER NOT NULL DEFAULT 0,
+    validation_failed   BOOLEAN NOT NULL DEFAULT FALSE,
+    repaired            BOOLEAN NOT NULL DEFAULT FALSE,
+    brief_words         INTEGER NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_analysis_events_created ON analysis_events (created_at DESC);

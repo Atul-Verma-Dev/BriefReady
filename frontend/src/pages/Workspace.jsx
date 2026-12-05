@@ -7,11 +7,10 @@ import {
   CloudOff,
   Fingerprint,
   Loader2,
-  PenLine,
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import HighlightedBrief from "../components/HighlightedBrief";
+import AnnotatedBriefPanel from "../components/AnnotatedBriefPanel";
 import ScopeThermometer from "../components/ScopeThermometer";
 import AnalysisChecklist from "../components/AnalysisChecklist";
 import RiskUltimatum from "../components/RiskUltimatum";
@@ -21,8 +20,8 @@ import Avatar from "../components/ui/Avatar";
 import { useAuth } from "../components/AuthProvider";
 import { useToast } from "../components/Toast";
 import { api } from "../lib/api";
-import { cn, copyText, timeAgo, wordCount } from "../lib/utils";
-import { detectRisks } from "../lib/toxic";
+import { clientQaUrl, isLocalOrigin } from "../lib/clientLink";
+import { cn, copyText, timeAgo } from "../lib/utils";
 import { sessionId, shortSession } from "../lib/session";
 
 const BRIEF_PLACEHOLDER =
@@ -31,7 +30,61 @@ const BRIEF_PLACEHOLDER =
 function magicUrlFor(project) {
   if (!project?.client_token || !project?.analysis) return "";
   if (project.status === "drafting") return "";
-  return `${window.location.origin}/q/${project.client_token}`;
+  return clientQaUrl(project.client_token);
+}
+
+function AnalysisSkeleton() {
+  return (
+    <div className="space-y-3">
+      <div className="glass rounded-2xl p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="shimmer h-9 w-9 rounded-[11px]" />
+            <div className="space-y-1.5">
+              <div className="shimmer h-2.5 w-24 rounded-full" />
+              <div className="shimmer h-2 w-20 rounded-full" />
+            </div>
+          </div>
+          <div className="shimmer h-6 w-24 rounded-full" />
+        </div>
+        <div className="mt-4 flex items-center gap-4">
+          <div className="shimmer h-[168px] w-[168px] shrink-0 rounded-full" />
+          <div className="min-w-0 flex-1 space-y-2.5">
+            <div className="shimmer h-5 w-24 rounded-full" />
+            <div className="shimmer h-2.5 w-full rounded-full" />
+            <div className="shimmer h-2.5 w-4/5 rounded-full" />
+            <div className="shimmer h-2.5 w-2/3 rounded-full" />
+          </div>
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-1.5">
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="rounded-xl border border-white/[0.065] bg-white/[0.022] px-2.5 py-2">
+              <div className="shimmer h-2 w-14 rounded-full" />
+              <div className="shimmer mt-2 h-4 w-8 rounded" />
+            </div>
+          ))}
+        </div>
+        <p className="mt-4 flex items-center justify-center gap-1.5 text-[9.5px] text-ink-500">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Extracting scope with the strict schema engine…
+        </p>
+      </div>
+      <div className="glass rounded-2xl p-5">
+        <div className="shimmer h-2.5 w-28 rounded-full" />
+        <div className="mt-4 shimmer h-3 w-3/4 rounded-full" />
+        <div className="shimmer mt-2 h-3 w-1/2 rounded-full" />
+        <div className="shimmer mt-5 h-10 w-full rounded-xl" />
+      </div>
+      <div className="glass rounded-2xl p-5">
+        <div className="shimmer h-2.5 w-32 rounded-full" />
+        <div className="mt-3 space-y-2">
+          {[92, 74, 88, 60].map((width, index) => (
+            <div key={index} className="shimmer h-3 rounded-full" style={{ width: `${width}%` }} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function WorkspaceSkeleton() {
@@ -85,6 +138,7 @@ export default function Workspace() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
+  const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -94,6 +148,7 @@ export default function Workspace() {
   const [copied, setCopied] = useState(false);
 
   const projectRef = useRef(null);
+  const autoAnalyzedRef = useRef(null);
   const latestDraftRef = useRef("");
   const lastSavedDraftRef = useRef("");
   const copyTimerRef = useRef(null);
@@ -150,6 +205,33 @@ export default function Workspace() {
     fetchProject();
   }, [fetchProject]);
 
+  // Auto-extract a fresh brief the moment a workspace loads with unanalyzed
+  // text, so nobody has to find the "Analyze" button before seeing risk.
+  useEffect(() => {
+    if (!project || loading) return undefined;
+    const text = (project.brief_text || "").trim();
+    if (project.analysis || project.status === "accepted" || text.length < 20) return undefined;
+    if (autoAnalyzedRef.current === project.id) return undefined;
+    autoAnalyzedRef.current = project.id;
+
+    const workspaceId = project.id;
+    setAutoAnalyzing(true);
+    api
+      .analyzeProject(workspaceId, text)
+      .then((updated) => {
+        // A different brief may have been opened while this ran.
+        if (projectRef.current?.id !== workspaceId) return;
+        applyProject(updated, { resetDraft: true });
+        setSavedAt(new Date());
+      })
+      .catch(() => {
+        /* the manual Analyze button remains available */
+      })
+      .finally(() => {
+        if (projectRef.current?.id === workspaceId) setAutoAnalyzing(false);
+      });
+  }, [project, loading, applyProject]);
+
   useEffect(() => {
     if (!project || project.status !== "pending_client") return undefined;
     const interval = setInterval(() => {
@@ -205,7 +287,7 @@ export default function Workspace() {
   }
 
   async function analyze() {
-    if (analyzing) return;
+    if (analyzing || autoAnalyzing) return;
     const answered = project?.analysis?.newly_confirmed?.length || 0;
     if (answered > 0) {
       const confirmed = window.confirm(
@@ -251,7 +333,7 @@ export default function Workspace() {
     try {
       const updated = await api.shareProject(id);
       applyProject(updated);
-      setMagicUrl(magicUrlFor(updated) || `${window.location.origin}/q/${updated.client_token}`);
+      setMagicUrl(magicUrlFor(updated) || clientQaUrl(updated.client_token));
       toast({
         title: "Magic Q&A link live",
         description: "Share it with the client. Their answers update this workspace automatically.",
@@ -274,7 +356,13 @@ export default function Workspace() {
     setCopied(true);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
-    toast({ title: "Client link copied", description: "Send it however you talk to the client.", type: "success" });
+    toast({
+      title: "Client link copied",
+      description: isLocalOrigin()
+        ? "This is a local URL — it only opens on this computer. Set VITE_PUBLIC_APP_URL to share it."
+        : "Send it however you talk to the client.",
+      type: isLocalOrigin() ? "info" : "success",
+    });
   }
 
   async function acceptScope() {
@@ -294,8 +382,7 @@ export default function Workspace() {
     }
   }
 
-  const riskCount = detectRisks(draft).length;
-  const words = wordCount(draft);
+  const parsing = analyzing || autoAnalyzing;
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -363,13 +450,13 @@ export default function Workspace() {
 
           <GlowButton
             size="sm"
-            icon={analyzing ? undefined : Sparkles}
-            loading={analyzing}
+            icon={parsing ? undefined : Sparkles}
+            loading={parsing}
             onClick={analyze}
             disabled={loading || !project}
           >
             <span className="hidden sm:inline">
-              {analyzing ? "Parsing…" : project?.analysis ? "Re-analyze" : "Analyze scope"}
+              {parsing ? "Parsing…" : project?.analysis ? "Re-analyze" : "Analyze scope"}
             </span>
             <span className="sm:hidden">Parse</span>
           </GlowButton>
@@ -399,76 +486,43 @@ export default function Workspace() {
           </div>
         ) : project ? (
           <div className="grid min-h-0 gap-3 lg:h-full lg:grid-cols-[minmax(0,1.08fr)_minmax(0,.92fr)]">
-            <section className="glass flex min-h-[520px] flex-col overflow-hidden rounded-2xl lg:min-h-0">
-              <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-accent-violet/20 bg-accent-violet/[0.07] text-accent-violet">
-                  <PenLine className="h-3.5 w-3.5" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[9.5px] font-semibold uppercase tracking-[0.17em] text-ink-300">
-                    Living notebook
-                  </p>
-                  <p className="mt-0.5 text-[9px] text-ink-500">
-                    Local regex · zero latency · autosaved
-                  </p>
-                </div>
-
-                <div className="ml-auto flex items-center gap-1.5">
-                  <span className="rounded-md border border-white/[0.07] bg-white/[0.025] px-2 py-1 font-mono text-[9px] text-ink-400">
-                    {words} {words === 1 ? "word" : "words"}
-                  </span>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[9px]",
-                      riskCount > 0
-                        ? "border-accent-rose/20 bg-accent-rose/[0.06] text-accent-rose"
-                        : "border-accent-lime/15 bg-accent-lime/[0.04] text-accent-lime/80"
-                    )}
-                  >
-                    <span className={cn("h-1 w-1 rounded-full", riskCount > 0 ? "bg-accent-rose" : "bg-accent-lime")} />
-                    {riskCount > 0 ? `${riskCount} risks` : "clean"}
-                  </span>
-                </div>
-              </div>
-
-              <HighlightedBrief
-                value={draft}
-                onChange={handleDraftChange}
-                placeholder={BRIEF_PLACEHOLDER}
-                disabled={analyzing}
-              />
-
-              <div className="flex items-center justify-between gap-2 border-t border-white/[0.055] bg-ink-950/20 px-4 py-2.5">
-                <p className="text-[9px] text-ink-500">
-                  Every word is saved to this silent session automatically.
-                </p>
-                <span className="inline-flex items-center gap-1.5 font-mono text-[8.5px] uppercase tracking-[0.12em] text-ink-500">
-                  <span className="h-1 w-1 rounded-full bg-accent-cyan/70" />
-                  {project.analysis ? `${project.analysis.confirmed?.length || 0} facts captured` : "awaiting parse"}
-                </span>
-              </div>
-            </section>
+            <AnnotatedBriefPanel
+              project={project}
+              value={draft}
+              onChange={handleDraftChange}
+              placeholder={BRIEF_PLACEHOLDER}
+              disabled={analyzing}
+              analyzing={parsing}
+              saving={saving}
+              dirty={dirty}
+            />
 
             <aside className="no-scrollbar flex min-h-0 flex-col gap-3 lg:overflow-y-auto lg:pr-0.5">
-              <div className="shrink-0">
-                <ScopeThermometer analysis={project.analysis} analyzing={analyzing} />
-              </div>
-              <div className="shrink-0">
-                <RiskUltimatum
-                  project={project}
-                  analysis={project.analysis}
-                  magicUrl={magicUrl}
-                  generating={generating}
-                  accepting={accepting}
-                  copied={copied}
-                  onGenerate={generateLink}
-                  onCopy={copyMagicUrl}
-                  onAccept={acceptScope}
-                />
-              </div>
-              <div className="shrink-0">
-                <AnalysisChecklist analysis={project.analysis} />
-              </div>
+              {parsing && !project.analysis ? (
+                <AnalysisSkeleton />
+              ) : (
+                <>
+                  <div className="shrink-0">
+                    <ScopeThermometer analysis={project.analysis} analyzing={analyzing} />
+                  </div>
+                  <div className="shrink-0">
+                    <RiskUltimatum
+                      project={project}
+                      analysis={project.analysis}
+                      magicUrl={magicUrl}
+                      generating={generating}
+                      accepting={accepting}
+                      copied={copied}
+                      onGenerate={generateLink}
+                      onCopy={copyMagicUrl}
+                      onAccept={acceptScope}
+                    />
+                  </div>
+                  <div className="shrink-0">
+                    <AnalysisChecklist analysis={project.analysis} />
+                  </div>
+                </>
+              )}
               <p className="pb-2 pt-0.5 text-center text-[9px] text-ink-600">
                 Scope health recalculates as the client answers · BriefReady
               </p>

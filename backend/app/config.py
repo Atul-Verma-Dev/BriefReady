@@ -46,7 +46,7 @@ def load_settings() -> Settings:
         environment=os.getenv("ENVIRONMENT", "development"),
         database_url=(os.getenv("DATABASE_URL") or "").strip() or None,
         groq_api_key=(os.getenv("GROQ_API_KEY") or "").strip() or None,
-        groq_model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip(),
+        groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
         groq_fallback_model=os.getenv("GROQ_FALLBACK_MODEL", "llama-3.3-70b-versatile").strip(),
         brevo_api_key=(os.getenv("BREVO_API_KEY") or "").strip() or None,
         brevo_sender_email=os.getenv("BREVO_SENDER_EMAIL", "no-reply@briefready.app").strip(),

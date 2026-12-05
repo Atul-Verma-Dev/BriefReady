@@ -78,6 +78,7 @@ def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
         "verdict": base.get("verdict", ""),
         "engine": base.get("engine", "heuristic"),
         "model": base.get("model"),
+        "latency_ms": base.get("latency_ms"),
         "analyzed_at": base.get("analyzed_at"),
         "health_score": compute_health(missing, unclear, risk_flags),
         "question_count": question_count,

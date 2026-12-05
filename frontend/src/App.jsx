@@ -10,6 +10,7 @@ import Landing from "./pages/Landing";
 import Dashboard from "./pages/Dashboard";
 import Workspace from "./pages/Workspace";
 import ClientQA from "./pages/ClientQA";
+import SystemStatus from "./pages/SystemStatus";
 
 function ScrollManager() {
   const location = useLocation();
@@ -76,10 +77,10 @@ function AnimatedRoutes() {
           }
         />
         <Route
-          path="/q/:token"
+          path="/system-status"
           element={
             <PageTransition>
-              <ClientQA />
+              <SystemStatus />
             </PageTransition>
           }
         />
@@ -89,16 +90,45 @@ function AnimatedRoutes() {
   );
 }
 
+/**
+ * Public client portal. Rendered before (and entirely outside) AuthProvider so
+ * a magic Q&A link never touches the authenticated layout, session or modals.
+ */
+function PublicClientPortal() {
+  return (
+    <Routes>
+      <Route
+        path="/q/:token"
+        element={
+          <PageTransition>
+            <ClientQA />
+          </PageTransition>
+        }
+      />
+    </Routes>
+  );
+}
+
+function RouterContent() {
+  const location = useLocation();
+  if (location.pathname.startsWith("/q/")) {
+    return <PublicClientPortal />;
+  }
+  return (
+    <AuthProvider>
+      <AnimatedRoutes />
+    </AuthProvider>
+  );
+}
+
 export default function App() {
   return (
     <ToastProvider>
-      <AuthProvider>
-        <BrowserRouter>
-          <ScrollManager />
-          <div className="app-bg" aria-hidden="true" />
-          <AnimatedRoutes />
-        </BrowserRouter>
-      </AuthProvider>
+      <BrowserRouter>
+        <ScrollManager />
+        <div className="app-bg" aria-hidden="true" />
+        <RouterContent />
+      </BrowserRouter>
     </ToastProvider>
   );
 }

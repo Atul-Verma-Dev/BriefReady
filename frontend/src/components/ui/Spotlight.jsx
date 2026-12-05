@@ -5,7 +5,14 @@ import { cn } from "../../lib/utils";
  * A glass surface with a cursor-tracking radial highlight.
  * Pure CSS variables — no re-render on mouse move.
  */
-export default function Spotlight({ children, className = "", glow = "139,124,255", as: Tag = "div", ...props }) {
+export default function Spotlight({
+  children,
+  className = "",
+  glow = "139,124,255",
+  clip = true,
+  as: Tag = "div",
+  ...props
+}) {
   const ref = useRef(null);
 
   const onPointerMove = useCallback(
@@ -23,7 +30,11 @@ export default function Spotlight({ children, className = "", glow = "139,124,25
     <Tag
       ref={ref}
       onPointerMove={onPointerMove}
-      className={cn("group/spot relative overflow-hidden rounded-2xl", className)}
+      className={cn(
+        "group/spot relative rounded-2xl",
+        clip ? "overflow-hidden" : "overflow-visible",
+        className
+      )}
       {...props}
     >
       <span

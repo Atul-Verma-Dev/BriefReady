@@ -30,7 +30,7 @@ export default function ScopeThermometer({ analysis, analyzing = false }) {
   const engine = engineMeta(analysis);
 
   return (
-    <Spotlight className="glass relative overflow-hidden rounded-2xl p-4 sm:p-5" glow="79,227,232">
+    <Spotlight className="glass relative rounded-2xl p-4 sm:p-5" glow="79,227,232" clip={false}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-[11px] border border-accent-cyan/20 bg-accent-cyan/[0.07] text-accent-cyan">

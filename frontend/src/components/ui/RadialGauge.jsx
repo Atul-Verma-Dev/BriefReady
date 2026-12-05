@@ -21,14 +21,19 @@ export default function RadialGauge({
   const circumference = 2 * Math.PI * radius;
   const pct = clamp(value) / 100;
   const display = useAnimatedNumber(value, 1100);
-  const center = size / 2;
   const ticks = 44;
   const showTicks = size >= 120;
 
+  // Ticks sit outside the stroke, so the canvas is padded: without this the
+  // spokes are cut off by the box (and by any overflow-hidden parent).
+  const pad = Math.ceil(strokeWidth + 4);
+  const canvas = size + pad * 2;
+  const center = canvas / 2;
+
   return (
     <div
-      className={cn("relative inline-flex items-center justify-center", className)}
-      style={{ width: size, height: size }}
+      className={cn("relative inline-flex shrink-0 items-center justify-center", className)}
+      style={{ width: canvas, height: canvas, overflow: "visible" }}
       role="img"
       aria-label={`${label}: ${Math.round(value)} out of 100, ${band.label}`}
     >
@@ -37,7 +42,13 @@ export default function RadialGauge({
         className="absolute inset-[12%] rounded-full opacity-40 blur-2xl"
         style={{ background: `radial-gradient(circle, ${band.from}55, transparent 68%)` }}
       />
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="relative -rotate-90">
+      <svg
+        width={canvas}
+        height={canvas}
+        viewBox={`0 0 ${canvas} ${canvas}`}
+        className="relative -rotate-90"
+        style={{ overflow: "visible" }}
+      >
         <defs>
           <linearGradient id={`gauge-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor={band.from} />

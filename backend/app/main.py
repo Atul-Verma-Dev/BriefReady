@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .db import build_repository
 from .routers import auth, projects, public
+from .telemetry import telemetry_snapshot
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,6 +61,15 @@ async def root() -> dict:
     }
 
 
+@app.get("/api/telemetry", tags=["meta"])
+async def telemetry(request: Request) -> dict:
+    """Public, read-only platform metrics. No session, no project content."""
+    snapshot = await telemetry_snapshot(getattr(request.app.state, "repo", None))
+    snapshot["database"] = getattr(request.app.state, "repo_kind", "unknown")
+    snapshot["groq_configured"] = bool(settings.groq_api_key)
+    return snapshot
+
+
 @app.get("/api/health", tags=["meta"])
 async def health(request: Request) -> dict:
     return {
@@ -78,3 +88,6 @@ async def health(request: Request) -> dict:
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
 app.include_router(public.router, prefix="/api/public", tags=["client Q&A"])
+app.include_router(
+    public.details_router, prefix="/api/projects", tags=["client Q&A"]
+)

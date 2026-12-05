@@ -72,9 +72,25 @@ class OtpVerified(BaseModel):
     claimed_projects: int
 
 
+class NameUpdate(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _clean_name(cls, value):
+        cleaned = " ".join(str(value or "").split())
+        return cleaned
+
+
+class NameUpdated(BaseModel):
+    name: str
+    email: str | None = None
+
+
 class AuthMe(BaseModel):
     session_id: str
     email: str | None = None
+    name: str | None = None
 
 
 # ── Public client Q&A ────────────────────────────────────────────────────────

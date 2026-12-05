@@ -68,7 +68,7 @@ export default function AuthModal({ open, onClose, onLinked }) {
     setError("");
     const clean = email.trim().toLowerCase();
     if (!EMAIL_RE.test(clean)) {
-      setError("Enter a valid work email so we can deliver your code.");
+      setError("Enter a valid email address so we can deliver your code.");
       return;
     }
     setBusy(true);
@@ -190,7 +190,7 @@ export default function AuthModal({ open, onClose, onLinked }) {
 
               <form onSubmit={requestCode} className="space-y-4">
                 <TextField
-                  label="Work email"
+                  label="Email address"
                   icon={Mail}
                   type="email"
                   name="email"
@@ -213,8 +213,8 @@ export default function AuthModal({ open, onClose, onLinked }) {
               <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-lime/80" />
                 <p className="text-[11px] leading-relaxed text-ink-400">
-                  OTP delivery is handled by Brevo. Codes expire in 10 minutes. We never send
-                  passwords or store card details.
+                  We use secure, passwordless authentication. Your data is encrypted and never
+                  shared.
                 </p>
               </div>
             </motion.div>
@@ -322,11 +322,9 @@ export default function AuthModal({ open, onClose, onLinked }) {
                 </button>
               </div>
 
-              {sent?.channel === "brevo" && (
-                <p className="mt-4 text-center text-[10.5px] text-ink-500">
-                  Delivered by Brevo · code expires in 10 minutes
-                </p>
-              )}
+              <p className="mt-4 text-center text-[10.5px] text-ink-500">
+                Passwordless access · the code expires in 10 minutes
+              </p>
             </motion.div>
           )}
 
