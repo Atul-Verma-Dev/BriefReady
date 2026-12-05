@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-ssr/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.env
+.env.local
+.env.*.local
+.DS_Store
+*.log
+.pytest_cache/
+frontend/.vite/
+backend/.venv/

@@ -1,0 +1,588 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any
+
+import httpx
+from pydantic import ValidationError
+
+from .analysis import compute_health, utc_iso
+from .config import settings
+from .models import AIExtraction
+
+logger = logging.getLogger(__name__)
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+SYSTEM_PROMPT = """You are BriefReady's senior scope-risk analyst. You protect freelancers and small agencies from unpaid scope creep.
+
+Read the client brief and return ONE JSON object. No markdown, no commentary, no code fences.
+
+The JSON object must match this schema exactly:
+{
+  "summary": "one or two blunt sentences about what is really being asked for",
+  "confirmed": [{"label": "short noun phrase", "detail": "what the brief explicitly commits to"}],
+  "unclear": [{"label": "short noun phrase", "question": "a direct question the client can answer", "why": "the commercial risk if unanswered", "severity": "critical|high|medium|low"}],
+  "missing": [{"label": "short noun phrase", "question": "a direct question the client can answer", "why": "the commercial risk if unanswered", "severity": "critical|high|medium|low"}],
+  "risk_flags": ["short, specific red flag"],
+  "verdict": "a blunt signability verdict in at most 3 sentences"
+}
+
+Rules:
+- confirmed: 2-5 items. Only facts explicitly present in the brief. Never invent a budget, date or deliverable.
+- unclear: 1-4 items. Things mentioned but ambiguous or contradictory.
+- missing: 2-5 items. Critical scope variables that are completely absent (money, date, acceptance, revisions, ownership).
+- risk_flags: 2-5 specific phrases. No generic advice.
+- severity must be one of critical, high, medium, low.
+- Questions must be answerable by a non-technical client in one message.
+- The verdict must state whether the scope is signable and why, without hedging.
+- If the brief is extremely vague, say so; do not fill gaps with assumptions.
+"""
+
+_RISK_RULES: list[tuple[str, str]] = [
+    (r"\bunlimited revisions?\b|\buntil (?:we'?re|you'?re|i'?m) (?:happy|satisfied)\b", "Unbounded revision clause"),
+    (r"\b(exposure|equity|revenue share|royalt(?:y|ies))\b", "Exposure or deferred compensation instead of cash"),
+    (r"\b(asap|end of (?:the )?(?:day|week)|by tomorrow|tonight|immediately)\b", "Compressed timeline with no fixed date"),
+    (r"\b(simple|quick|easy|just a few)\b", "Effort minimisation language"),
+    (r"\b(clone|same as|like [A-Z][A-Za-z]+|similar to)\b", "Borrowed reference without a requirements breakdown"),
+    (r"we'?ll know it when we see it|make it pop|wow factor", "Subjective acceptance criteria"),
+    (r"\b(flexible budget|budget is flexible|open on budget)\b", "Budget is not anchored to a number"),
+    (r"\b(no qa|skip testing|no docs|no documentation)\b", "Quality work explicitly removed from scope"),
+]
+
+_DELIVERABLES: list[tuple[str, str]] = [
+    ("marketplace", "two-sided marketplace"),
+    ("booking", "booking platform"),
+    ("mobile app", "mobile app"),
+    ("web app", "web application"),
+    ("website", "website"),
+    ("landing page", "landing page"),
+    ("dashboard", "dashboard"),
+    ("design system", "design system"),
+    ("brand", "brand system"),
+    ("logo", "logo suite"),
+    ("api", "API"),
+    ("mvp", "MVP"),
+    ("app", "application"),
+]
+
+_FEATURES = [
+    "booking",
+    "payments",
+    "stripe",
+    "chat",
+    "notifications",
+    "profiles",
+    "analytics",
+    "authentication",
+    "login",
+    "dashboard",
+    "cms",
+    "api",
+    "search",
+    "scheduling",
+    "matching",
+]
+
+
+class _ModelUnavailable(Exception):
+    """Raised when Groq reports a retired or unknown model id."""
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _sentence(text: str, keywords: list[str], fallback: str = "") -> str:
+    for chunk in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+        lowered = chunk.lower()
+        if any(keyword in lowered for keyword in keywords):
+            sentence = _clean(chunk)
+            if not sentence:
+                continue
+            return sentence[:257] + "…" if len(sentence) > 260 else sentence
+    return fallback
+
+
+def _question(label: str, question: str, why: str, severity: str) -> dict[str, str]:
+    return {
+        "label": label[:90],
+        "question": question[:260],
+        "why": why[:260],
+        "severity": severity,
+    }
+
+
+def _model_candidates() -> list[str]:
+    candidates = [
+        settings.groq_model,
+        settings.groq_fallback_model,
+        "llama-3.3-70b-versatile",
+        "llama3-70b-8192",  # the originally specified model; kept for older accounts
+    ]
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for candidate in candidates:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
+def _extract_json(content: str) -> dict[str, Any]:
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        raise ValueError("No JSON object found in the model response.")
+    return json.loads(text[start : end + 1])
+
+
+async def _post_groq(
+    client: httpx.AsyncClient,
+    model: str,
+    messages: list[dict[str, str]],
+) -> str:
+    response = await client.post(
+        GROQ_URL,
+        headers={
+            "Authorization": f"Bearer {settings.groq_api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model,
+            "messages": messages,
+            "temperature": 0.15,
+            "max_tokens": 1900,
+            "response_format": {"type": "json_object"},
+        },
+    )
+
+    if response.status_code in {400, 404}:
+        body = response.text.lower()
+        if any(
+            token in body
+            for token in (
+                "decommissioned",
+                "model_not_found",
+                "does not exist",
+                "invalid model",
+                "model has been retired",
+            )
+        ):
+            raise _ModelUnavailable(f"{model}: {response.text[:200]}")
+    if response.status_code == 429:
+        raise RuntimeError("Groq rate limit reached.")
+    if response.status_code >= 400:
+        raise RuntimeError(f"Groq HTTP {response.status_code}: {response.text[:300]}")
+
+    payload = response.json()
+    try:
+        content = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Groq returned an unexpected response shape.") from exc
+    if not content:
+        raise RuntimeError("Groq returned an empty completion.")
+    return content
+
+
+async def _groq_extract(brief: str) -> tuple[AIExtraction, str]:
+    base_messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": f'CLIENT BRIEF (verbatim):\n"""\n{brief[:12000]}\n"""',
+        },
+    ]
+    last_error: Exception | None = None
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=15.0)) as client:
+        for model in _model_candidates():
+            messages = list(base_messages)
+            for attempt in range(2):
+                try:
+                    content = await _post_groq(client, model, messages)
+                except _ModelUnavailable as exc:
+                    last_error = exc
+                    logger.info("Groq model unavailable, trying next: %s", exc)
+                    break
+                except Exception as exc:  # noqa: BLE001 - fall through to the next candidate
+                    last_error = exc
+                    logger.warning("Groq request failed (%s): %s", model, exc)
+                    break
+
+                try:
+                    payload = _extract_json(content)
+                    extraction = AIExtraction.model_validate(payload)
+                    return extraction, model
+                except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+                    last_error = exc
+                    if attempt == 0:
+                        messages = base_messages + [
+                            {"role": "assistant", "content": content[:6000]},
+                            {
+                                "role": "user",
+                                "content": (
+                                    "That response failed schema validation: "
+                                    f"{str(exc)[:900]}. Return the corrected complete JSON object "
+                                    "only. Every unclear and missing item needs label, question, why "
+                                    "and severity. No markdown, no commentary."
+                                ),
+                            },
+                        ]
+                        continue
+                    logger.warning("Groq validation failed after repair: %s", exc)
+                    break
+
+    raise RuntimeError(f"Groq extraction failed: {last_error}")
+
+
+def _finalise(
+    extraction: AIExtraction,
+    engine: str,
+    model: str | None,
+) -> dict[str, Any]:
+    confirmed = [
+        {
+            "id": f"c-{index}",
+            "label": _clean(item.label),
+            "detail": _clean(item.detail),
+            "question": None,
+            "why": None,
+            "severity": "low",
+            "source": None,
+            "answer": None,
+            "answered_at": None,
+        }
+        for index, item in enumerate(extraction.confirmed, start=1)
+    ]
+    unclear = [
+        {
+            "id": f"u-{index}",
+            "label": _clean(item.label),
+            "detail": None,
+            "question": _clean(item.question),
+            "why": _clean(item.why),
+            "severity": item.severity,
+            "source": None,
+            "answer": None,
+            "answered_at": None,
+        }
+        for index, item in enumerate(extraction.unclear, start=1)
+    ]
+    missing = [
+        {
+            "id": f"m-{index}",
+            "label": _clean(item.label),
+            "detail": None,
+            "question": _clean(item.question),
+            "why": _clean(item.why),
+            "severity": item.severity,
+            "source": None,
+            "answer": None,
+            "answered_at": None,
+        }
+        for index, item in enumerate(extraction.missing, start=1)
+    ]
+
+    risk_flags: list[str] = []
+    for raw in extraction.risk_flags:
+        flag = _clean(raw)[:140]
+        if flag and flag.lower() not in {existing.lower() for existing in risk_flags}:
+            risk_flags.append(flag)
+
+    return {
+        "summary": _clean(extraction.summary),
+        "confirmed": confirmed,
+        "unclear": unclear,
+        "missing": missing,
+        "risk_flags": risk_flags[:6],
+        "verdict": _clean(extraction.verdict),
+        "engine": engine,
+        "model": model,
+        "analyzed_at": utc_iso(),
+        "health_score": compute_health(missing, unclear, risk_flags),
+        "question_count": len(unclear) + len(missing),
+        "answered_count": 0,
+    }
+
+
+def heuristic_extraction(brief: str) -> AIExtraction:
+    """Deterministic analyst used when Groq is unavailable — keeps the demo alive."""
+    text = brief or ""
+    lower = text.lower()
+    confirmed: list[dict[str, str]] = []
+    unclear: list[dict[str, str]] = []
+    missing: list[dict[str, str]] = []
+    risks: list[str] = []
+
+    deliverable: str | None = None
+    for keyword, label in _DELIVERABLES:
+        if re.search(rf"\b{re.escape(keyword)}\b", lower):
+            deliverable = label
+            confirmed.append(
+                {
+                    "label": "Primary deliverable",
+                    "detail": _sentence(text, [keyword], f"The brief asks for a {label}."),
+                }
+            )
+            break
+
+    named_features = [
+        feature for feature in _FEATURES if re.search(rf"\b{re.escape(feature)}\b", lower)
+    ]
+    if len(named_features) >= 2:
+        confirmed.append(
+            {
+                "label": "Named feature set",
+                "detail": "Explicitly mentioned: "
+                + ", ".join(dict.fromkeys(named_features[:6]))
+                + ".",
+            }
+        )
+
+    money = re.search(
+        r"(?:[$€£]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:k|usd|eur|gbp)\b)",
+        text,
+        re.IGNORECASE,
+    )
+    budget_sentence = _sentence(text, ["budget", "$", "€", "£", "usd", "eur", "gbp"])
+    if money and ("budget" in lower or "fee" in lower or "cost" in lower or "price" in lower):
+        confirmed.append(
+            {
+                "label": "Budget figure",
+                "detail": budget_sentence
+                or f"A figure of {money.group(0)} is mentioned in the brief.",
+            }
+        )
+    elif re.search(r"\b(exposure|equity|revenue share|royalt(?:y|ies))\b", lower):
+        missing.append(
+            _question(
+                "Budget & cash fee",
+                "What is the cash fee and payment schedule for this phase, separate from future work?",
+                "The brief offers exposure, equity or future upside instead of a measurable fee.",
+                "critical",
+            )
+        )
+        risks.append("Exposure or deferred compensation instead of a cash fee")
+    else:
+        missing.append(
+            _question(
+                "Budget ceiling",
+                "What is the approved budget range for this phase, and what does it include?",
+                "No budget is stated. You cannot price risk against an open number.",
+                "critical",
+            )
+        )
+
+    explicit_date = re.search(
+        r"\b(?:by|before|due|launch(?:ing)?(?: on)?)\s+"
+        r"(?:\d{1,2}(?:st|nd|rd|th)?\s+)?"
+        r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+        r"|\b\d{4}-\d{2}-\d{2}\b|\bin\s+\d+\s+weeks?\b",
+        lower,
+    )
+    compressed = re.search(
+        r"\b(asap|end of (?:the )?(?:day|week)|this week|by tomorrow|tonight|immediately)\b",
+        lower,
+    )
+    if explicit_date:
+        confirmed.append(
+            {
+                "label": "Delivery window",
+                "detail": _sentence(
+                    text, ["by ", "deadline", "launch", "week", "month"], "A delivery window is stated."
+                ),
+            }
+        )
+    elif compressed:
+        missing.append(
+            _question(
+                "Hard launch date",
+                "What exact date must this go live, and what happens if platform review slips?",
+                "The brief uses urgency instead of a date. Compression without a fixed date becomes unpaid overtime.",
+                "critical",
+            )
+        )
+        risks.append("Compressed timeline with no fixed launch date")
+    else:
+        missing.append(
+            _question(
+                "Hard launch date",
+                "What exact date must this be live, and is that date fixed?",
+                "No delivery date is stated, so success cannot be measured against time.",
+                "high",
+            )
+        )
+
+    if re.search(r"acceptance criteria|definition of done|sign[- ]off", lower):
+        confirmed.append(
+            {
+                "label": "Acceptance criteria",
+                "detail": _sentence(
+                    text, ["acceptance", "definition of done", "sign-off", "sign off"]
+                ),
+            }
+        )
+    else:
+        missing.append(
+            _question(
+                "Acceptance criteria",
+                "What must be true for you to accept the work and release final payment?",
+                "Without observable acceptance criteria, sign-off is subjective and can be withheld indefinitely.",
+                "high",
+            )
+        )
+
+    if re.search(
+        r"we'?ll know it when we see it|make it pop|wow factor|world[- ]class", lower
+    ):
+        risks.append("Subjective acceptance language")
+
+    if re.search(
+        r"unlimited revisions?|until (?:we'?re|you'?re|i'?m) (?:happy|satisfied)", lower
+    ):
+        unclear.append(
+            _question(
+                "Revision ceiling",
+                "How many revision rounds are included, and what starts a new change request?",
+                "The brief requests unbounded revisions; that is an infinite liability.",
+                "critical",
+            )
+        )
+        risks.append("Unbounded revision clause")
+    elif re.search(r"\b\d+\s+(?:rounds?|revisions?)\b", lower):
+        confirmed.append(
+            {
+                "label": "Revision policy",
+                "detail": _sentence(text, ["revision", "round"], "A finite revision policy is stated."),
+            }
+        )
+    else:
+        unclear.append(
+            _question(
+                "Revision rounds",
+                "How many revision rounds are included before additional work is billed?",
+                "No revision cap is defined. Feedback can expand without a change order.",
+                "medium",
+            )
+        )
+
+    reference = re.search(
+        r"\b(?:like|similar to|clone of|same as|inspired by)\s+([A-Z][A-Za-z0-9&.'-]{2,})",
+        text,
+    )
+    if reference and reference.group(1).lower() not in {"the", "this"}:
+        reference_name = reference.group(1)
+        unclear.append(
+            _question(
+                "Reference scope",
+                f"Which specific elements of {reference_name} do you want, and which should we deliberately avoid?",
+                "A brand reference is not a spec. Copying surface area without limits creates unbounded expectations.",
+                "high",
+            )
+        )
+        risks.append(f"Borrowed reference ({reference_name}) with no requirements breakdown")
+
+    if not re.search(
+        r"hosting|domain|app store|maintenance|ownership|handover|source files", lower
+    ):
+        missing.append(
+            _question(
+                "Post-launch ownership",
+                "Who owns hosting, domains, store accounts and maintenance after handover?",
+                "Recurring obligations are unassigned; they silently default to you.",
+                "medium",
+            )
+        )
+
+    if not re.search(
+        r"deposit|upfront|milestone|50%|net \d+|invoice|payment schedule|paid in full", lower
+    ) and not any(item["label"] == "Budget & cash fee" for item in missing):
+        unclear.append(
+            _question(
+                "Payment schedule",
+                "How is payment structured — deposit, milestones, and final invoice?",
+                "A fee without a schedule still lets the client delay cash while consuming your capacity.",
+                "high",
+            )
+        )
+
+    for pattern, label in _RISK_RULES:
+        if re.search(pattern, lower) and label not in risks:
+            risks.append(label)
+
+    confirmed = confirmed[:4]
+    unclear = unclear[:4]
+    missing = missing[:5]
+
+    if not confirmed:
+        confirmed.append(
+            {
+                "label": "Client intent",
+                "detail": "A project request exists, but it names no concrete deliverable or commercial commitment.",
+            }
+        )
+
+    summary = (
+        f"{deliverable.title() if deliverable else 'An undefined product'} request with "
+        f"{len(confirmed)} stated commitment(s). {len(missing)} critical variable(s) are absent "
+        f"and {len(unclear)} point(s) remain ambiguous."
+    )
+    if len(summary) < 10:
+        summary = "A brief was submitted, but it contains almost no enforceable project detail."
+
+    missing_labels = [item["label"] for item in missing]
+    if len(missing) >= 2:
+        verdict = (
+            f"Not signable yet. {missing_labels[0]} and {missing_labels[1]} are undefined, "
+            "so the commercial risk cannot be priced. Close them before responding."
+        )
+    elif missing:
+        verdict = (
+            f"Conditional. {missing_labels[0]} is still undefined; resolve it before you "
+            "commit to a delivery date."
+        )
+    else:
+        verdict = (
+            "Signable. The commercial variables are stated clearly enough to defend. "
+            "Lock the revision and payment terms in writing."
+        )
+
+    risks = list(dict.fromkeys(risks))[:6]
+    if not risks:
+        risks = ["Verify revision limits and payment schedule before signing"]
+
+    return AIExtraction(
+        summary=summary[:600],
+        confirmed=confirmed,
+        unclear=unclear,
+        missing=missing,
+        risk_flags=risks,
+        verdict=verdict[:400],
+    )
+
+
+async def analyze_brief(brief: str) -> dict[str, Any]:
+    clean = (brief or "").strip()
+    if len(clean) < 20:
+        raise ValueError("Paste at least a sentence or two of the client brief.")
+
+    if settings.groq_api_key:
+        try:
+            extraction, model = await _groq_extract(clean)
+            logger.info("Groq extraction succeeded with %s", model)
+            return _finalise(extraction, engine="groq", model=model)
+        except Exception as exc:  # noqa: BLE001 - deterministic fallback is a feature
+            logger.warning("Groq extraction unavailable, using local risk model: %s", exc)
+
+    return _finalise(
+        heuristic_extraction(clean),
+        engine="heuristic",
+        model="briefready-rules-v1",
+    )

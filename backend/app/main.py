@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+
+from .config import settings
+from .db import build_repository
+from .routers import auth, projects, public
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s :: %(message)s",
+)
+logger = logging.getLogger("briefready")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    repository = await build_repository(settings.database_url)
+    app.state.repo = repository
+    app.state.repo_kind = getattr(repository, "kind", "unknown")
+    logger.info(
+        "BriefReady API ready · repository=%s · groq=%s · otp=%s",
+        app.state.repo_kind,
+        "configured" if settings.groq_api_key else "local-fallback",
+        "brevo" if settings.brevo_api_key else "mock",
+    )
+    yield
+    await repository.close()
+
+
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.version,
+    description="Risk-mitigation CRM for freelancers. Scope parsed, priced and clarified.",
+    lifespan=lifespan,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_origin_regex=r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/", tags=["meta"])
+async def root() -> dict:
+    return {
+        "service": settings.app_name,
+        "version": settings.version,
+        "docs": "/api/docs",
+    }
+
+
+@app.get("/api/health", tags=["meta"])
+async def health(request: Request) -> dict:
+    return {
+        "status": "ok",
+        "service": settings.app_name,
+        "version": settings.version,
+        "environment": settings.environment,
+        "database": getattr(request.app.state, "repo_kind", "unknown"),
+        "groq_configured": bool(settings.groq_api_key),
+        "groq_model": settings.groq_model,
+        "otp_mode": "brevo" if settings.brevo_api_key else "mock",
+        "seed_demo": settings.seed_demo,
+    }
+
+
+app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
+app.include_router(public.router, prefix="/api/public", tags=["client Q&A"])

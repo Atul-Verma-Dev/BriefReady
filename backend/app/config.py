@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+
+def env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def env_list(name: str, default: str) -> list[str]:
+    raw = os.getenv(name, default)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+@dataclass(frozen=True)
+class Settings:
+    app_name: str
+    version: str
+    environment: str
+    database_url: str | None
+    groq_api_key: str | None
+    groq_model: str
+    groq_fallback_model: str
+    brevo_api_key: str | None
+    brevo_sender_email: str
+    brevo_sender_name: str
+    otp_dev_mode: bool
+    seed_demo: bool
+    cors_origins: list[str]
+
+
+def load_settings() -> Settings:
+    return Settings(
+        app_name="BriefReady API",
+        version="1.0.0",
+        environment=os.getenv("ENVIRONMENT", "development"),
+        database_url=(os.getenv("DATABASE_URL") or "").strip() or None,
+        groq_api_key=(os.getenv("GROQ_API_KEY") or "").strip() or None,
+        groq_model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip(),
+        groq_fallback_model=os.getenv("GROQ_FALLBACK_MODEL", "llama-3.3-70b-versatile").strip(),
+        brevo_api_key=(os.getenv("BREVO_API_KEY") or "").strip() or None,
+        brevo_sender_email=os.getenv("BREVO_SENDER_EMAIL", "no-reply@briefready.app").strip(),
+        brevo_sender_name=os.getenv("BREVO_SENDER_NAME", "BriefReady").strip(),
+        otp_dev_mode=env_bool("OTP_DEV_MODE", True),
+        seed_demo=env_bool("SEED_DEMO", True),
+        cors_origins=env_list(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+        ),
+    )
+
+
+settings = load_settings()

@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from ..analysis import apply_client_answers, build_analysis_view, questions_for_client
+from ..deps import get_repository
+from ..models import (
+    AnswerResult,
+    AnswerSubmission,
+    PublicBrief,
+    PublicQuestion,
+)
+
+router = APIRouter()
+
+
+async def _by_token(repo, token: str) -> dict:
+    try:
+        UUID(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="This client link is not valid.") from exc
+
+    record = await repo.get_by_token(token)
+    if not record:
+        raise HTTPException(status_code=404, detail="This client link is not valid.")
+    return record
+
+
+@router.get("/{token}", response_model=PublicBrief)
+async def get_public_brief(token: str, repo=Depends(get_repository)) -> PublicBrief:
+    record = await _by_token(repo, token)
+    view = build_analysis_view(record)
+    if not view:
+        raise HTTPException(
+            status_code=409,
+            detail="This brief is still being scoped. Ask your freelancer to resend the link.",
+        )
+
+    state = record.get("brief_state") or {}
+    submission = state.get("client_submission") or {}
+    accepted = record.get("status") == "accepted"
+    questions = questions_for_client(record)
+    answered_count = sum(1 for question in questions if question.get("answer"))
+
+    submitted_at = (
+        submission.get("submitted_at")
+        or record.get("client_submitted_at")
+        or (record.get("updated_at") if accepted else None)
+    )
+
+    return PublicBrief(
+        title=record.get("title") or "Project brief",
+        client_name=record.get("client_name") or "Unnamed client",
+        status=record.get("status") or "drafting",
+        health_score=view["health_score"],
+        questions=[PublicQuestion(**question) for question in questions],
+        total_questions=len(questions),
+        answered_count=answered_count,
+        already_submitted=bool(submission) or accepted,
+        submitted_at=submitted_at,
+    )
+
+
+@router.post("/{token}/answers", response_model=AnswerResult)
+async def submit_answers(
+    token: str,
+    payload: AnswerSubmission,
+    repo=Depends(get_repository),
+) -> AnswerResult:
+    record = await _by_token(repo, token)
+    if record.get("status") == "accepted":
+        raise HTTPException(
+            status_code=409,
+            detail="This scope has already been signed. Contact your freelancer for changes.",
+        )
+
+    previous_view = build_analysis_view(record)
+    if not previous_view:
+        raise HTTPException(
+            status_code=409,
+            detail="This brief is still being scoped. Ask your freelancer to resend the link.",
+        )
+
+    try:
+        state, view = apply_client_answers(
+            record,
+            payload.answers,
+            str(payload.respondent_email) if payload.respondent_email else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    submission = state.get("client_submission") or {}
+    submitted_at = str(submission.get("submitted_at"))
+
+    updated = await repo.update(
+        record["id"],
+        {
+            "brief_state": state,
+            "health_score": view["health_score"],
+            "client_submitted_at": submitted_at,
+            "status": "pending_client",
+        },
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="This client link is no longer active.")
+
+    return AnswerResult(
+        health_score=view["health_score"],
+        previous_health_score=previous_view["health_score"],
+        answered_count=view["answered_count"],
+        confirmed_count=len(view["confirmed"]),
+        submitted_at=submitted_at,
+    )

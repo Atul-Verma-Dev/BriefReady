@@ -1,0 +1,130 @@
+import { sessionId } from "./session";
+
+const RAW_BASE = import.meta.env.VITE_API_URL || "";
+const BASE = RAW_BASE.replace(/\/$/, "");
+
+export class ApiError extends Error {
+  constructor(message, status = 0, details = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.details = details;
+  }
+}
+
+function normaliseDetail(detail, fallback) {
+  if (!detail) return fallback;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((entry) => (typeof entry === "string" ? entry : entry?.msg || entry?.message))
+      .filter(Boolean)
+      .join(" · ") || fallback;
+  }
+  if (typeof detail === "object") return detail.message || fallback;
+  return fallback;
+}
+
+async function request(path, options = {}) {
+  const {
+    method = "GET",
+    body,
+    timeout = 30000,
+    auth = true,
+    signal,
+  } = options;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  const abortFromOutside = () => controller.abort();
+  if (signal) signal.addEventListener("abort", abortFromOutside, { once: true });
+
+  try {
+    const headers = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (auth) headers["X-Session-Id"] = sessionId;
+
+    const response = await fetch(`${BASE}/api${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "include",
+      signal: controller.signal,
+    });
+
+    const text = await response.text();
+    let payload = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = text;
+      }
+    }
+
+    if (!response.ok) {
+      const message = normaliseDetail(
+        payload?.detail ?? payload?.message ?? payload,
+        `Request failed (${response.status})`
+      );
+      throw new ApiError(message, response.status, payload);
+    }
+    return payload;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (error.name === "AbortError") {
+      throw new ApiError("The request took too long. Please try again.", 0);
+    }
+    throw new ApiError(
+      "The BriefReady API is unreachable. Start the FastAPI server on port 8000 and retry.",
+      0
+    );
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", abortFromOutside);
+  }
+}
+
+export const api = {
+  health: () => request("/health", { auth: false, timeout: 8000 }),
+
+  me: () => request("/auth/me", { timeout: 12000 }),
+  requestOtp: (email) =>
+    request("/auth/request-otp", { method: "POST", body: { email }, timeout: 20000 }),
+  verifyOtp: (email, code) =>
+    request("/auth/verify-otp", {
+      method: "POST",
+      body: { email, code },
+      timeout: 20000,
+    }),
+
+  listProjects: (signal) => request("/projects", { signal }),
+  createProject: (payload) =>
+    request("/projects", { method: "POST", body: payload }),
+  getProject: (id) => request(`/projects/${id}`),
+  updateProject: (id, payload) =>
+    request(`/projects/${id}`, { method: "PATCH", body: payload }),
+  deleteProject: (id) => request(`/projects/${id}`, { method: "DELETE" }),
+  analyzeProject: (id, text) =>
+    request(`/projects/${id}/analyze`, {
+      method: "POST",
+      body: text === undefined ? {} : { text },
+      timeout: 60000,
+    }),
+  shareProject: (id) => request(`/projects/${id}/share`, { method: "POST" }),
+  acceptProject: (id) => request(`/projects/${id}/accept`, { method: "POST" }),
+
+  getPublicBrief: (token) =>
+    request(`/public/${token}`, { auth: false, timeout: 20000 }),
+  submitPublicAnswers: (token, answers, respondentEmail) =>
+    request(`/public/${token}/answers`, {
+      method: "POST",
+      auth: false,
+      body: { answers, respondent_email: respondentEmail || null },
+      timeout: 30000,
+    }),
+};
+
+export function isOfflineError(error) {
+  return error instanceof ApiError && error.status === 0;
+}
