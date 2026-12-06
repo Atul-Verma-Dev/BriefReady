@@ -99,8 +99,10 @@ export const api = {
     }),
   saveName: (name) =>
     request("/auth/name", { method: "POST", body: { name }, timeout: 12000 }),
+  signOut: () => request("/auth/signout", { method: "POST", timeout: 12000 }),
 
   listProjects: (signal) => request("/projects", { signal }),
+  loadDemoBrief: () => request("/projects/demo", { method: "POST", timeout: 20000 }),
   createProject: (payload) =>
     request("/projects", { method: "POST", body: payload }),
   getProject: (id) => request(`/projects/${id}`),

@@ -46,13 +46,14 @@ def load_settings() -> Settings:
         environment=os.getenv("ENVIRONMENT", "development"),
         database_url=(os.getenv("DATABASE_URL") or "").strip() or None,
         groq_api_key=(os.getenv("GROQ_API_KEY") or "").strip() or None,
-        groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
+        groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip(),
         groq_fallback_model=os.getenv("GROQ_FALLBACK_MODEL", "llama-3.3-70b-versatile").strip(),
         brevo_api_key=(os.getenv("BREVO_API_KEY") or "").strip() or None,
         brevo_sender_email=os.getenv("BREVO_SENDER_EMAIL", "no-reply@briefready.app").strip(),
         brevo_sender_name=os.getenv("BREVO_SENDER_NAME", "BriefReady").strip(),
         otp_dev_mode=env_bool("OTP_DEV_MODE", True),
-        seed_demo=env_bool("SEED_DEMO", True),
+        # Empty workspaces by default: demo briefs are opt-in (POST /api/projects/demo).
+        seed_demo=env_bool("SEED_DEMO", False),
         cors_origins=env_list(
             "CORS_ORIGINS",
             "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",

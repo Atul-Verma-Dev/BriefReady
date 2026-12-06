@@ -8,19 +8,25 @@ from ..ai import analyze_brief
 from ..analysis import build_analysis_view, serialize_project, utc_iso
 from ..deps import get_repository, get_session_id
 from ..models import AnalyzeRequest, ProjectCreate, ProjectList, ProjectOut, ProjectUpdate
-from ..seed import ensure_seeded
+from ..seed import build_demo_projects
 
 router = APIRouter()
 
 
 async def _owned(repo, project_id: str, session_id: str) -> dict:
+    """Ownership is the session *or* the verified email it was merged into."""
     try:
         UUID(project_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Brief not found in this session.") from exc
 
     record = await repo.get(project_id)
-    if not record or str(record.get("session_id")) != session_id:
+    if not record:
+        raise HTTPException(status_code=404, detail="Brief not found in this session.")
+
+    owner = str(record.get("freelancer_email") or "").strip().lower() or None
+    email = (await repo.email_for_session(session_id) or "").strip().lower() or None
+    if str(record.get("session_id")) != session_id and not (owner and email and owner == email):
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
     return record
 
@@ -30,8 +36,28 @@ async def list_projects(
     session_id: str = Depends(get_session_id),
     repo=Depends(get_repository),
 ) -> ProjectList:
-    await ensure_seeded(repo, session_id)
-    records = await repo.list_for_session(session_id)
+    email = await repo.email_for_session(session_id)
+    records = await repo.list_for_workspace(session_id, email)
+    return ProjectList(projects=[serialize_project(record) for record in records])
+
+
+@router.post("/demo", response_model=ProjectList, status_code=201)
+async def load_demo_briefs(
+    session_id: str = Depends(get_session_id),
+    repo=Depends(get_repository),
+) -> ProjectList:
+    """Opt-in demo data. Nothing is seeded until the user asks for it."""
+    email = await repo.email_for_session(session_id)
+    existing = await repo.list_for_workspace(session_id, email)
+    if existing:
+        return ProjectList(projects=[serialize_project(record) for record in existing])
+
+    for record in build_demo_projects(session_id):
+        if email:
+            record["freelancer_email"] = email
+        await repo.create(record)
+
+    records = await repo.list_for_workspace(session_id, email)
     return ProjectList(projects=[serialize_project(record) for record in records])
 
 
@@ -141,9 +167,20 @@ async def analyze_project(
             detail="Paste at least a sentence or two of the client's brief before analyzing.",
         )
 
+    previous_state = record.get("brief_state") or {}
+    previous_analysis = previous_state.get("analysis")
+
+    # Determinism guard: an unchanged brief must never produce a different score,
+    # so re-analyzing identical text returns the stored analysis untouched.
+    if previous_analysis and brief == (record.get("brief_text") or "").strip():
+        return ProjectOut(**serialize_project(record))
+
     try:
         analysis = await analyze_brief(
-            brief, repo=repo, brief_words=len(brief.split())
+            brief,
+            repo=repo,
+            brief_words=len(brief.split()),
+            previous_state=previous_analysis,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -155,8 +192,9 @@ async def analyze_project(
 
     state = {
         "analysis": analysis,
-        "client_answers": {},
-        "client_submission": None,
+        # Answers survive a re-analysis instead of being silently discarded.
+        "client_answers": previous_state.get("client_answers") or {},
+        "client_submission": previous_state.get("client_submission"),
     }
     updated = await repo.update(
         project_id,
@@ -164,8 +202,7 @@ async def analyze_project(
             "brief_text": brief,
             "brief_state": state,
             "health_score": analysis["health_score"],
-            "status": "drafting",
-            "client_submitted_at": None,
+            "status": "drafting" if record.get("status") != "pending_client" else "pending_client",
         },
     )
     if updated is None:

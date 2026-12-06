@@ -86,11 +86,11 @@ export default function TopBar({ search = "", onSearch, onMenu, onBell, attentio
             className={cn(
               "flex items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] p-1 pr-2 transition hover:border-white/[0.14] hover:bg-white/[0.055]"
             )}
-            aria-label={email ? `Account: ${email}` : "Claim workspace with email"}
+            aria-label={email ? `Account: ${email}` : "Save and sync workspace with email"}
           >
             <Avatar name={email || "Guest User"} size="xs" />
             <span className="hidden max-w-[130px] truncate text-[11.5px] font-medium text-ink-200 xl:block">
-              {email ? email.split("@")[0] : "Claim account"}
+              {email ? email.split("@")[0] : "Save & Sync"}
             </span>
             <ChevronDown className="hidden h-3 w-3 text-ink-400 xl:block" />
           </button>

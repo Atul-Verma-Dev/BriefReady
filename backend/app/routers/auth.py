@@ -56,9 +56,38 @@ async def verify_otp(
 
     SESSION_EMAILS[session_id] = email
     await repo.set_session_email(session_id, email)
-    claimed = await repo.attach_email(session_id, email)
-    logger.info("Session %s claimed by %s (%s projects)", session_id[:8], email, claimed)
-    return OtpVerified(email=email, claimed_projects=claimed)
+    # Merge, never replace: the anonymous session's briefs join the account and the
+    # account's existing history stays intact (the read path unions both).
+    claimed = await repo.claim_email(session_id, email)
+    merged = await repo.list_for_workspace(session_id, email)
+    logger.info(
+        "Session %s claimed by %s (%s newly merged, %s total)",
+        session_id[:8],
+        email,
+        claimed,
+        len(merged),
+    )
+    return OtpVerified(
+        email=email,
+        claimed_projects=claimed,
+        total_projects=len(merged),
+    )
+
+
+@router.post("/signout")
+async def sign_out(
+    session_id: str = Depends(get_session_id),
+    repo=Depends(get_repository),
+) -> dict:
+    """Detach the authenticated identity from this session.
+
+    Projects are never deleted; the anonymous session simply becomes unclaimed again
+    and the browser drops its UUID cookie so a fresh workspace starts on next load.
+    """
+    SESSION_EMAILS.pop(session_id, None)
+    await repo.clear_session_email(session_id)
+    logger.info("Session %s signed out", session_id[:8])
+    return {"signed_out": True}
 
 
 @router.post("/name", response_model=NameUpdated)

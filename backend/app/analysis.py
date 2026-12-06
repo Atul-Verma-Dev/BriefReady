@@ -39,6 +39,33 @@ def _answer_map(record: dict[str, Any]) -> dict[str, dict[str, str]]:
     return answers
 
 
+def client_answer_pairs(
+    record: dict[str, Any],
+    state: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Answered questions as (label, question, answer), for the brief-text merge."""
+    state = state or (record.get("brief_state") or {})
+    base = state.get("analysis") or {}
+    raw = state.get("client_answers") or {}
+    pairs: list[dict[str, str]] = []
+    for kind in ("missing", "unclear"):
+        for item in base.get(kind, []):
+            entry = raw.get(str(item.get("id")))
+            if not isinstance(entry, dict):
+                continue
+            answer = str(entry.get("answer") or "").strip()
+            if not answer:
+                continue
+            pairs.append(
+                {
+                    "label": str(item.get("label") or "Scope detail"),
+                    "question": str(item.get("question") or ""),
+                    "answer": answer,
+                }
+            )
+    return pairs
+
+
 def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
     """Apply the stored client answers to the base extraction, live."""
     state = record.get("brief_state") or {}

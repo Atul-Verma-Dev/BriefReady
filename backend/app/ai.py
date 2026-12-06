@@ -43,7 +43,14 @@ Rules:
 - Questions must be answerable by a non-technical client in one message.
 - The verdict must state whether the scope is signable and why, without hedging.
 - If the brief is extremely vague, say so; do not fill gaps with assumptions.
+- Determinism: when a PREVIOUS JSON STATE is supplied, keep the exact same score and categorizations UNLESS the brief text has materially changed to explicitly resolve a previous gap.
 """
+
+ANALYSIS_UPDATE_PROMPT = (
+    "You are updating an existing analysis. I will provide the previous JSON state. "
+    "You MUST keep the exact same score and categorizations UNLESS the user's input text "
+    "has materially changed to explicitly resolve a previous gap."
+)
 
 _RISK_RULES: list[tuple[str, str]] = [
     (r"\bunlimited revisions?\b|\buntil (?:we'?re|you'?re|i'?m) (?:happy|satisfied)\b", "Unbounded revision clause"),
@@ -130,8 +137,9 @@ def _question(label: str, question: str, why: str, severity: str) -> dict[str, s
 
 def _model_candidates() -> list[str]:
     candidates = [
-        "openai/gpt-oss-120b",
         settings.groq_model,
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
         settings.groq_fallback_model,
         "llama-3.3-70b-versatile",
         "llama3-70b-8192",  # the originally specified model; kept for older accounts
@@ -162,19 +170,24 @@ async def _post_groq(
     model: str,
     messages: list[dict[str, str]],
 ) -> str:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.0,
+        "max_tokens": 1900,
+        "response_format": {"type": "json_object"},
+    }
+    if "gpt-oss" in model:
+        # gpt-oss honours reasoning_effort; "low" is the lowest-latency setting.
+        payload["reasoning_effort"] = "low"
+
     response = await client.post(
         GROQ_URL,
         headers={
             "Authorization": f"Bearer {settings.groq_api_key}",
             "Content-Type": "application/json",
         },
-        json={
-            "model": model,
-            "messages": messages,
-            "temperature": 0.0,
-            "max_tokens": 1900,
-            "response_format": {"type": "json_object"},
-        },
+        json=payload,
     )
 
     if response.status_code in {400, 404}:
@@ -205,15 +218,30 @@ async def _post_groq(
     return content
 
 
-async def _groq_extract(brief: str) -> tuple[AIExtraction, str, int, bool]:
+async def _groq_extract(
+    brief: str,
+    previous_state: dict[str, Any] | None = None,
+) -> tuple[AIExtraction, str, int, bool]:
     """Return (extraction, model, validation_failures, recovered_after_repair)."""
-    base_messages = [
+    base_messages: list[dict[str, str]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
+    ]
+    if previous_state:
+        # Anchors the model to the analysis it produced last time.
+        base_messages.append({"role": "system", "content": ANALYSIS_UPDATE_PROMPT})
+        base_messages.append(
+            {
+                "role": "user",
+                "content": "PREVIOUS JSON STATE (do not regress it):\n"
+                + json.dumps(previous_state, ensure_ascii=False)[:9000],
+            }
+        )
+    base_messages.append(
         {
             "role": "user",
             "content": f'CLIENT BRIEF (verbatim):\n"""\n{brief[:12000]}\n"""',
-        },
-    ]
+        }
+    )
     last_error: Exception | None = None
     last_model: str | None = None
     validation_failures = 0
@@ -270,6 +298,99 @@ async def _groq_extract(brief: str) -> tuple[AIExtraction, str, int, bool]:
             attempts=validation_failures,
         )
     raise RuntimeError(f"Groq extraction failed: {last_error}")
+
+
+BRIEF_MERGE_SYSTEM_PROMPT = """You merge client clarifications into a freelancer's project brief.
+
+Rules:
+- Return the COMPLETE updated brief as plain text. No headings, no commentary, no JSON, no code fences.
+- Keep every requirement of the original brief. You may smooth wording, but never delete a requirement.
+- Integrate each client answer into the sentence it resolves. Append a short labelled paragraph only for facts that genuinely add new scope.
+- Never invent a fact the client did not provide.
+- Keep the result under 2,500 words.
+"""
+
+
+def _answer_transcript(answers: list[dict[str, str]]) -> str:
+    lines: list[str] = []
+    for entry in answers:
+        answer = _clean(entry.get("answer") or "")
+        if not answer:
+            continue
+        label = _clean(entry.get("label") or "Scope detail")
+        question = _clean(entry.get("question") or "")
+        lines.append(f"- {label} (asked: {question}) -> {answer}" if question else f"- {label} -> {answer}")
+    return "\n".join(lines)
+
+
+def _append_answers(brief: str, answers: list[dict[str, str]]) -> str:
+    lines = [brief.strip(), "", "Client clarifications (from the Q&A review):"]
+    for entry in answers:
+        answer = _clean(entry.get("answer") or "")
+        if answer:
+            lines.append(f"- {_clean(entry.get('label') or 'Scope detail')}: {answer}")
+    return "\n".join(lines).strip()
+
+
+async def merge_answers_into_brief(brief: str, answers: list[dict[str, str]]) -> str:
+    """Fold client Q&A answers into the brief text so the Live Notebook shows them."""
+    base = (brief or "").strip()
+    usable = [entry for entry in (answers or []) if _clean(entry.get("answer") or "")]
+    if not usable:
+        return base
+
+    fallback = _append_answers(base, usable)[:28000]
+    if not settings.groq_api_key:
+        return fallback
+
+    transcript = _answer_transcript(usable)[:6000]
+    messages = [
+        {"role": "system", "content": BRIEF_MERGE_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": (
+                f'ORIGINAL BRIEF:\n"""\n{base[:12000]}\n"""\n\n'
+                f"CLIENT ANSWERS:\n{transcript}\n\n"
+                "Return the complete integrated brief."
+            ),
+        },
+    ]
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=15.0)) as client:
+        for model in _model_candidates()[:2]:
+            payload: dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.0,
+                "max_tokens": 1600,
+            }
+            if "gpt-oss" in model:
+                payload["reasoning_effort"] = "low"
+            try:
+                response = await client.post(
+                    GROQ_URL,
+                    headers={
+                        "Authorization": f"Bearer {settings.groq_api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+            except Exception as exc:  # noqa: BLE001 - the append fallback is always safe
+                logger.warning("Brief merge request failed on %s: %s", model, exc)
+                continue
+            if response.status_code >= 400:
+                logger.warning("Brief merge failed on %s: HTTP %s", model, response.status_code)
+                continue
+            try:
+                content = response.json()["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, TypeError):
+                continue
+            merged = (content or "").strip()
+            if len(merged) >= max(40, int(len(base) * 0.5)):
+                return merged[:28000]
+
+    logger.info("Using the deterministic answer append for the brief text.")
+    return fallback
 
 
 def _finalise(
@@ -602,6 +723,7 @@ async def analyze_brief(
     brief: str,
     repo: Any = None,
     brief_words: int = 0,
+    previous_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean = (brief or "").strip()
     if len(clean) < 20:
@@ -612,7 +734,7 @@ async def analyze_brief(
 
     if settings.groq_api_key:
         try:
-            extraction, model, failures, repaired = await _groq_extract(clean)
+            extraction, model, failures, repaired = await _groq_extract(clean, previous_state)
             latency_ms = int((time.perf_counter() - started) * 1000)
             logger.info("Groq extraction succeeded with %s in %sms", model, latency_ms)
             await record_analysis_event(

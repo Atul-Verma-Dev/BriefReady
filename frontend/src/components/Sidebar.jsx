@@ -6,11 +6,13 @@ import {
   LayoutGrid,
   Link2,
   LockKeyhole,
+  LogOut,
   Plus,
   ShieldCheck,
   X,
 } from "lucide-react";
 import Logo from "./ui/Logo";
+import { useAuth } from "./AuthProvider";
 import GlowButton from "./ui/GlowButton";
 import Avatar from "./ui/Avatar";
 import { cn } from "../lib/utils";
@@ -35,6 +37,7 @@ export default function Sidebar({
   onOpenAuth,
 }) {
   const navigate = useNavigate();
+  const { signOut } = useAuth();
   const activeProjects = projects.filter((project) => project.status !== "accepted").slice(0, 6);
 
   function handleNav(id) {
@@ -194,9 +197,19 @@ export default function Sidebar({
                 onClick={onOpenAuth}
                 className="mt-2.5 w-full rounded-lg border border-accent-violet/25 bg-accent-violet/[0.07] py-1.5 text-[11px] font-medium text-accent-violet transition hover:bg-accent-violet/[0.13] hover:text-white"
               >
-                Claim workspace
+                Save &amp; Sync Workspace
               </button>
             </div>
+          )}
+          {email && (
+            <button
+              type="button"
+              onClick={signOut}
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] py-1.5 text-[11px] font-medium text-ink-400 transition hover:border-accent-rose/25 hover:bg-accent-rose/[0.06] hover:text-accent-rose"
+            >
+              <LogOut className="h-3 w-3" />
+              Sign out
+            </button>
           )}
           <div className="mt-2.5 flex items-center justify-between text-[9.5px] text-ink-500">
             <Link to="/" className="inline-flex items-center gap-1 transition hover:text-white">

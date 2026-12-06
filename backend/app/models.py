@@ -70,6 +70,7 @@ class OtpSent(BaseModel):
 class OtpVerified(BaseModel):
     email: str
     claimed_projects: int
+    total_projects: int = 0
 
 
 class NameUpdate(BaseModel):

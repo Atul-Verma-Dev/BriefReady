@@ -9,7 +9,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     allowedHosts: [
-      "labs-lewis-promises-diamond.trycloudflare.com"
+      "cigarette-trust-forget-edgar.trycloudflare.com"
     ],
     proxy: {
       "/api": {

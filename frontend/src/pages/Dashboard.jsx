@@ -21,6 +21,7 @@ import Sidebar from "../components/Sidebar";
 import TopBar from "../components/TopBar";
 import NewBriefModal from "../components/NewBriefModal";
 import LinksModal from "../components/LinksModal";
+import EmptyStateBriefs from "../components/EmptyStateBriefs";
 import Spotlight from "../components/ui/Spotlight";
 import Avatar from "../components/ui/Avatar";
 import StatusPill from "../components/ui/StatusPill";
@@ -106,6 +107,7 @@ export default function Dashboard() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [newOpen, setNewOpen] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [lastSync, setLastSync] = useState(null);
@@ -142,6 +144,22 @@ export default function Dashboard() {
     setRefreshing(true);
     await loadProjects({ silent: true });
     setRefreshing(false);
+  }
+
+  async function loadDemo() {
+    if (loadingDemo) return;
+    setLoadingDemo(true);
+    try {
+      const data = await api.loadDemoBrief();
+      const list = Array.isArray(data) ? data : data?.projects || [];
+      setProjects(list);
+      setError("");
+      setLastSync(new Date());
+    } catch (requestError) {
+      setError(requestError.message || "Could not load the demo briefs.");
+    } finally {
+      setLoadingDemo(false);
+    }
   }
 
   const metrics = useMemo(() => {
@@ -297,7 +315,7 @@ export default function Dashboard() {
                   onClick={openAuth}
                   className="rounded-full border border-accent-lime/20 bg-accent-lime/[0.05] px-2.5 py-1 text-[9.5px] font-medium text-accent-lime/90 transition hover:bg-accent-lime/[0.1]"
                 >
-                  Silent session · claim it
+                  Save &amp; Sync Workspace
                 </button>
               )}
             </div>
@@ -474,8 +492,7 @@ export default function Dashboard() {
                     </span>
                     <h3 className="mt-4 text-[16px] font-semibold text-white">No API, no risk math</h3>
                     <p className="mt-1.5 max-w-[330px] text-[11.5px] leading-relaxed text-ink-400">
-                      Start the FastAPI server to load this silent session&apos;s briefs. The seed data
-                      appears automatically.
+                      Start the FastAPI server to load this silent session&apos;s briefs.
                     </p>
                     <code className="mt-3 rounded-lg border border-white/[0.07] bg-ink-900/80 px-3 py-2 font-mono text-[10px] text-ink-300">
                       cd backend &amp;&amp; uvicorn app.main:app --reload
@@ -484,6 +501,12 @@ export default function Dashboard() {
                       Retry connection
                     </GlowButton>
                   </div>
+                ) : projects.length === 0 && !search ? (
+                  <EmptyStateBriefs
+                    onNewBrief={() => setNewOpen(true)}
+                    onLoadDemo={loadDemo}
+                    loadingDemo={loadingDemo}
+                  />
                 ) : filteredProjects.length === 0 ? (
                   <div className="flex flex-col items-center px-6 py-12 text-center">
                     <div className="relative flex h-16 w-16 items-center justify-center">

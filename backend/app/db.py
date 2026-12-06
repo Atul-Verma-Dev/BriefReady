@@ -72,6 +72,30 @@ class MemoryRepository:
         records.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
         return deepcopy(records)
 
+    async def list_for_workspace(
+        self, session_id: str, email: str | None = None
+    ) -> list[dict[str, Any]]:
+        """This session's briefs plus every brief already owned by the email.
+
+        Claiming merges histories instead of replacing them: the anonymous session's
+        projects are added to the account, and the account's older projects stay.
+        """
+        wanted = str(email).strip().lower() if email else None
+        records: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for record in self._records.values():
+            owner = str(record.get("freelancer_email") or "").strip().lower() or None
+            in_session = str(record.get("session_id")) == str(session_id)
+            if not (in_session or (wanted and owner == wanted)):
+                continue
+            key = str(record.get("id"))
+            if key in seen:
+                continue
+            seen.add(key)
+            records.append(deepcopy(record))
+        records.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+        return records
+
     async def get(self, project_id: str) -> dict[str, Any] | None:
         record = self._records.get(str(project_id))
         return deepcopy(record) if record else None
@@ -107,8 +131,29 @@ class MemoryRepository:
                 count += 1
         return count
 
+    async def claim_email(self, session_id: str, email: str) -> int:
+        """Merge-safe claim: never touches rows owned by a different account."""
+        wanted = str(email).strip().lower()
+        stamp = iso(utcnow())
+        count = 0
+        for record in self._records.values():
+            if str(record.get("session_id")) != str(session_id):
+                continue
+            owner = str(record.get("freelancer_email") or "").strip().lower()
+            if owner and owner != wanted:
+                continue
+            if owner == wanted:
+                continue
+            record["freelancer_email"] = email
+            record["updated_at"] = stamp
+            count += 1
+        return count
+
     async def set_session_email(self, session_id: str, email: str) -> None:
         self._session_emails[str(session_id)] = email
+
+    async def clear_session_email(self, session_id: str) -> None:
+        self._session_emails.pop(str(session_id), None)
 
     async def email_for_session(self, session_id: str) -> str | None:
         stored = self._session_emails.get(str(session_id))
@@ -240,6 +285,23 @@ class PostgresRepository:
             )
         return [self._row_to_record(row) for row in rows]
 
+    async def list_for_workspace(
+        self, session_id: str, email: str | None = None
+    ) -> list[dict[str, Any]]:
+        """This session's briefs plus every brief already owned by the email."""
+        async with self.pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT * FROM projects
+                WHERE session_id = $1
+                   OR lower(freelancer_email) = lower($2)
+                ORDER BY updated_at DESC
+                """,
+                UUID(session_id),
+                email,
+            )
+        return [self._row_to_record(row) for row in rows]
+
     async def get(self, project_id: str) -> dict[str, Any] | None:
         async with self.pool.acquire() as connection:
             row = await connection.fetchrow(
@@ -345,6 +407,27 @@ class PostgresRepository:
             )
         return len(rows)
 
+    async def claim_email(self, session_id: str, email: str) -> int:
+        """Idempotent, merge-safe claim.
+
+        Rows already owned by another account are left untouched, and rows the
+        account already owns are not rewritten, so claiming twice is harmless.
+        """
+        async with self.pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                UPDATE projects
+                   SET freelancer_email = $1, updated_at = now()
+                 WHERE session_id = $2
+                   AND (freelancer_email IS NULL OR lower(freelancer_email) = lower($1))
+                   AND freelancer_email IS DISTINCT FROM $1
+                RETURNING id
+                """,
+                email,
+                UUID(session_id),
+            )
+        return len(rows)
+
     async def set_session_email(self, session_id: str, email: str) -> None:
         async with self.pool.acquire() as connection:
             await connection.execute(
@@ -356,6 +439,12 @@ class PostgresRepository:
                 """,
                 UUID(session_id),
                 email,
+            )
+
+    async def clear_session_email(self, session_id: str) -> None:
+        async with self.pool.acquire() as connection:
+            await connection.execute(
+                "DELETE FROM sessions WHERE session_id = $1", UUID(session_id)
             )
 
     async def email_for_session(self, session_id: str) -> str | None:

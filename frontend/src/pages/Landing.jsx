@@ -371,7 +371,7 @@ export default function Landing() {
                 onClick={openAuth}
                 className="hidden rounded-lg border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-[11.5px] font-medium text-ink-300 transition hover:border-white/[0.16] hover:text-white sm:block"
               >
-                Claim workspace
+                Save &amp; Sync Workspace
               </button>
             )}
 
@@ -419,7 +419,7 @@ export default function Landing() {
                   }}
                   className="block w-full rounded-xl px-3 py-2.5 text-left text-[12.5px] font-medium text-accent-violet transition hover:bg-accent-violet/[0.06]"
                 >
-                  {email ? "Account linked" : "Claim workspace with email"}
+                  {email ? "Account linked" : "Save & sync workspace"}
                 </button>
               </div>
             </motion.div>
@@ -500,7 +500,7 @@ export default function Landing() {
               <span className="hidden h-3 w-px bg-white/10 sm:block" />
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="h-3.5 w-3.5 text-accent-lime/80" />
-                Seeded demo pipeline included
+                Merge-safe account sync
               </span>
               <span className="hidden h-3 w-px bg-white/10 sm:block" />
               <span className="flex items-center gap-1.5">
@@ -751,7 +751,7 @@ export default function Landing() {
           <SectionHeading
             eyebrow="How it works"
             title="From dangerous message to defensible scope in three moves."
-            copy="No onboarding call. No blank dashboard. Paste the brief and the workflow starts."
+            copy="No onboarding call. Paste the brief and the workflow starts."
           />
 
           <div className="relative mt-10 grid gap-3.5 md:grid-cols-3">
@@ -778,20 +778,6 @@ export default function Landing() {
                 </Spotlight>
               );
             })}
-          </div>
-
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
-            <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-ink-500">
-              Built with
-            </span>
-            {["React + Vite", "FastAPI", "Groq", "Neon PostgreSQL", "Brevo"].map((tech) => (
-              <span
-                key={tech}
-                className="rounded-full border border-white/[0.07] bg-white/[0.02] px-2.5 py-1 text-[9.5px] text-ink-400"
-              >
-                {tech}
-              </span>
-            ))}
           </div>
         </div>
       </section>

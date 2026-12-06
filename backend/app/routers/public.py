@@ -4,7 +4,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..analysis import apply_client_answers, build_analysis_view, questions_for_client
+from ..ai import merge_answers_into_brief
+from ..analysis import (
+    apply_client_answers,
+    build_analysis_view,
+    client_answer_pairs,
+    questions_for_client,
+)
 from ..deps import get_repository
 from ..models import (
     AnswerResult,
@@ -138,6 +144,13 @@ async def submit_answers(
     submission = state.get("client_submission") or {}
     submitted_at = str(submission.get("submitted_at"))
 
+    # Fold the new answers into the brief text itself, so the freelancer's Live
+    # Notebook shows the resolved facts rather than only a higher score.
+    merged_brief = await merge_answers_into_brief(
+        record.get("brief_text") or "",
+        client_answer_pairs(record, state),
+    )
+
     updated = await repo.update(
         record["id"],
         {
@@ -145,6 +158,7 @@ async def submit_answers(
             "health_score": view["health_score"],
             "client_submitted_at": submitted_at,
             "status": "pending_client",
+            "brief_text": (merged_brief or record.get("brief_text") or "")[:30000],
         },
     )
     if updated is None:

@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { api } from "../lib/api";
+import { clearSession } from "../lib/session";
 import AuthModal from "./AuthModal";
 import NameModal from "./NameModal";
 import { useToast } from "./Toast";
@@ -134,8 +135,8 @@ export function AuthProvider({ children }) {
       setEmailState(linkedEmail);
       writeStorage(EMAIL_KEY, linkedEmail);
       toast({
-        title: "Workspace claimed",
-        description: `${linkedEmail} now owns this session's briefs.`,
+        title: "Workspace saved & synced",
+        description: `${linkedEmail} now owns this workspace. Existing briefs were merged, not overwritten.`,
         type: "success",
       });
 
@@ -177,6 +178,27 @@ export function AuthProvider({ children }) {
     [toast]
   );
 
+  const signOut = useCallback(async () => {
+    try {
+      await api.signOut();
+    } catch {
+      /* a dead API must never trap someone in a signed-in state */
+    }
+    emailRef.current = null;
+    setEmailState(null);
+    setNameState(null);
+    writeStorage(EMAIL_KEY, null);
+    writeStorage(NAME_KEY, null);
+    try {
+      window.localStorage.removeItem(ASKED_KEY);
+    } catch {
+      /* ignore blocked storage */
+    }
+    clearSession();
+    // A hard reload drops every in-memory project and starts a fresh silent session.
+    window.location.assign("/");
+  }, []);
+
   const value = useMemo(
     () => ({
       email,
@@ -187,8 +209,9 @@ export function AuthProvider({ children }) {
       closeAuth,
       saveName,
       closeName,
+      signOut,
     }),
-    [email, name, openAuth, closeAuth, saveName, closeName]
+    [email, name, openAuth, closeAuth, saveName, closeName, signOut]
   );
 
   return (

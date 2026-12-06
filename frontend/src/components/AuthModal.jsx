@@ -146,7 +146,7 @@ export default function AuthModal({ open, onClose, onLinked }) {
   }
 
   return (
-    <Modal open={open} onClose={onClose} size="sm" className="p-0" label="Claim your workspace">
+    <Modal open={open} onClose={onClose} size="sm" className="p-0" label="Save and sync your workspace">
       <div className="relative px-6 pb-7 pt-7 sm:px-8">
         <span
           aria-hidden="true"
@@ -162,7 +162,7 @@ export default function AuthModal({ open, onClose, onLinked }) {
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[10px] font-medium text-ink-300">
             <LockKeyhole className="h-3 w-3 text-accent-lime" />
-            Secure claim
+            Secure sync
           </span>
         </div>
 
@@ -180,11 +180,12 @@ export default function AuthModal({ open, onClose, onLinked }) {
                   <Fingerprint className="h-5 w-5" />
                 </div>
                 <h2 className="text-[23px] font-semibold tracking-[-0.03em] text-white">
-                  Claim this workspace
+                  Save &amp; sync workspace
                 </h2>
                 <p className="mt-2 text-[13px] leading-relaxed text-ink-300">
-                  Your briefs live in a silent session right now. Add an email to keep them
-                  forever — no password, just a six-digit code.
+                  New to BriefReady? We&apos;ll securely save this brief to a new account.
+                  Returning? We&apos;ll merge this session directly into your existing
+                  workspace history.
                 </p>
               </div>
 
@@ -305,7 +306,7 @@ export default function AuthModal({ open, onClose, onLinked }) {
                   icon={Check}
                   disabled={digits.join("").length !== 6}
                 >
-                  Verify &amp; claim workspace
+                  Verify &amp; save workspace
                 </GlowButton>
               </form>
 
@@ -345,10 +346,11 @@ export default function AuthModal({ open, onClose, onLinked }) {
                 <Check className="h-7 w-7 text-accent-lime" strokeWidth={2.5} />
               </motion.div>
               <h2 className="mt-5 text-[22px] font-semibold tracking-[-0.03em] text-white">
-                Workspace claimed
+                Workspace saved
               </h2>
               <p className="mt-2 max-w-[260px] text-[12.5px] leading-relaxed text-ink-300">
-                {email} is now linked to every brief in this session. Closing in a moment…
+                {email} is now synced with this workspace, and nothing previously saved was
+                overwritten. Closing in a moment…
               </p>
             </motion.div>
           )}

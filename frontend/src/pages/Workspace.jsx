@@ -167,6 +167,16 @@ export default function Workspace() {
       latestDraftRef.current = incoming.brief_text || "";
       lastSavedDraftRef.current = incoming.brief_text || "";
       setDirty(false);
+    } else if (latestDraftRef.current === lastSavedDraftRef.current) {
+      // The notebook has no unsaved edits, so adopt server-side rewrites — e.g. the
+      // brief text merged from a client Q&A submission.
+      const serverText = incoming.brief_text || "";
+      if (serverText !== lastSavedDraftRef.current) {
+        setDraft(serverText);
+        latestDraftRef.current = serverText;
+        lastSavedDraftRef.current = serverText;
+        setDirty(false);
+      }
     }
   }, []);
 
@@ -438,7 +448,7 @@ export default function Workspace() {
               onClick={openAuth}
               className="hidden md:inline-flex"
             >
-              Claim session
+              Save &amp; Sync
             </GlowButton>
           )}
           {email && (

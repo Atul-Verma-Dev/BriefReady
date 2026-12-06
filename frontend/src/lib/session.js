@@ -59,6 +59,18 @@ export function ensureSession() {
 
 export const sessionId = ensureSession();
 
+/** Drop the anonymous UUID entirely so the next load starts a clean workspace. */
+export function clearSession() {
+  if (typeof document !== "undefined") {
+    document.cookie = `${COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;
+  }
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* storage can be blocked */
+  }
+}
+
 export function shortSession(id = sessionId, length = 8) {
   return id.replace(/-/g, "").slice(0, length).toUpperCase();
 }
