@@ -17,6 +17,7 @@ from .telemetry import record_analysis_event
 logger = logging.getLogger(__name__)
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 SYSTEM_PROMPT = """You are a strict data extraction engine. Output ONLY valid JSON matching the schema. No markdown formatting, no prose.
 
@@ -43,15 +44,8 @@ Rules:
 - Questions must be answerable by a non-technical client in one message.
 - The verdict must state whether the scope is signable and why, without hedging.
 - If the brief is extremely vague, say so; do not fill gaps with assumptions.
-- Determinism: when a PREVIOUS JSON STATE is supplied, keep the exact same score and categorizations UNLESS the brief text has materially changed to explicitly resolve a previous gap.
+- Judge only the brief supplied in this request. Never carry over findings from an earlier version of it.
 """
-
-ANALYSIS_UPDATE_PROMPT = (
-    "You are updating an existing analysis. I will provide the previous JSON state. "
-    "You MUST keep the exact same score and categorizations UNLESS the user's input text "
-    "has materially changed to explicitly resolve a previous gap."
-)
-
 _RISK_RULES: list[tuple[str, str]] = [
     (r"\bunlimited revisions?\b|\buntil (?:we'?re|you'?re|i'?m) (?:happy|satisfied)\b", "Unbounded revision clause"),
     (r"\b(exposure|equity|revenue share|royalt(?:y|ies))\b", "Exposure or deferred compensation instead of cash"),
@@ -136,13 +130,14 @@ def _question(label: str, question: str, why: str, severity: str) -> dict[str, s
 
 
 def _model_candidates() -> list[str]:
+    """Primary pipeline only: one model, no legacy 120b/llama candidates.
+
+    If Groq itself is unavailable the caller falls through to the Gemini pipeline
+    (and finally the deterministic local analyst), never to a retired model id.
+    """
     candidates = [
-        settings.groq_model,
+        settings.groq_model or "openai/gpt-oss-20b",
         "openai/gpt-oss-20b",
-        "openai/gpt-oss-120b",
-        settings.groq_fallback_model,
-        "llama-3.3-70b-versatile",
-        "llama3-70b-8192",  # the originally specified model; kept for older accounts
     ]
     seen: set[str] = set()
     ordered: list[str] = []
@@ -220,28 +215,15 @@ async def _post_groq(
 
 async def _groq_extract(
     brief: str,
-    previous_state: dict[str, Any] | None = None,
 ) -> tuple[AIExtraction, str, int, bool]:
     """Return (extraction, model, validation_failures, recovered_after_repair)."""
     base_messages: list[dict[str, str]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
-    ]
-    if previous_state:
-        # Anchors the model to the analysis it produced last time.
-        base_messages.append({"role": "system", "content": ANALYSIS_UPDATE_PROMPT})
-        base_messages.append(
-            {
-                "role": "user",
-                "content": "PREVIOUS JSON STATE (do not regress it):\n"
-                + json.dumps(previous_state, ensure_ascii=False)[:9000],
-            }
-        )
-    base_messages.append(
         {
             "role": "user",
             "content": f'CLIENT BRIEF (verbatim):\n"""\n{brief[:12000]}\n"""',
-        }
-    )
+        },
+    ]
     last_error: Exception | None = None
     last_model: str | None = None
     validation_failures = 0
@@ -298,6 +280,93 @@ async def _groq_extract(
             attempts=validation_failures,
         )
     raise RuntimeError(f"Groq extraction failed: {last_error}")
+
+
+async def _post_gemini(
+    client: httpx.AsyncClient,
+    model: str,
+    brief: str,
+) -> str:
+    """Second pipeline: Gemini Flash Lite, constrained to a JSON object."""
+    prompt_parts: list[str] = [SYSTEM_PROMPT]
+    prompt_parts.append(f'CLIENT BRIEF (verbatim):\n"""\n{brief[:12000]}\n"""')
+
+    response = await client.post(
+        GEMINI_URL.format(model=model),
+        headers={
+            "x-goog-api-key": settings.gemini_api_key or "",
+            "Content-Type": "application/json",
+        },
+        json={
+            "contents": [{"role": "user", "parts": [{"text": "\n\n".join(prompt_parts)}]}],
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": 2400,
+                "responseMimeType": "application/json",
+            },
+        },
+    )
+
+    if response.status_code in {400, 404}:
+        body = response.text.lower()
+        if any(
+            token in body
+            for token in ("not found", "not supported", "invalid model", "unknown model")
+        ):
+            raise _ModelUnavailable(f"{model}: {response.text[:200]}")
+    if response.status_code == 429:
+        raise RuntimeError("Gemini rate limit reached.")
+    if response.status_code >= 400:
+        raise RuntimeError(f"Gemini HTTP {response.status_code}: {response.text[:300]}")
+
+    payload = response.json()
+    try:
+        parts = payload["candidates"][0]["content"]["parts"]
+        content = "".join(str(part.get("text") or "") for part in parts)
+    except (KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Gemini returned an unexpected response shape.") from exc
+    if not content.strip():
+        raise RuntimeError("Gemini returned an empty completion.")
+    return content
+
+
+async def _gemini_extract(
+    brief: str,
+) -> tuple[AIExtraction, str, int]:
+    """Return (extraction, model, validation_failures) from the fallback engine."""
+    model = settings.gemini_model
+    last_error: Exception | None = None
+    validation_failures = 0
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=15.0)) as client:
+        for attempt in range(2):
+            content = await _post_gemini(client, model, brief)
+            try:
+                extraction = AIExtraction.model_validate(_extract_json(content))
+                return extraction, model, validation_failures
+            except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+                last_error = exc
+                validation_failures += 1
+                logger.warning(
+                    "Pydantic rejected the %s response (%s/2): %s",
+                    model,
+                    attempt + 1,
+                    str(exc)[:400],
+                )
+                if attempt == 0:
+                    # One repair pass, same contract as the Groq pipeline.
+                    brief = (
+                        brief
+                        + "\n\nYour previous JSON failed schema validation: "
+                        + str(exc)[:900]
+                        + ". Return the corrected complete JSON object only."
+                    )
+
+    raise _SchemaValidationError(
+        f"Gemini extraction failed schema validation: {last_error}",
+        model=model,
+        attempts=validation_failures,
+    )
 
 
 BRIEF_MERGE_SYSTEM_PROMPT = """You merge client clarifications into a freelancer's project brief.
@@ -397,6 +466,7 @@ def _finalise(
     extraction: AIExtraction,
     engine: str,
     model: str | None,
+    fallback: bool = False,
 ) -> dict[str, Any]:
     confirmed = [
         {
@@ -456,6 +526,9 @@ def _finalise(
         "verdict": _clean(extraction.verdict),
         "engine": engine,
         "model": model,
+        # The frontend badge reads exactly this key, never a hardcoded label.
+        "model_used": model,
+        "fallback": fallback,
         "analyzed_at": utc_iso(),
         "health_score": compute_health(missing, unclear, risk_flags),
         "question_count": len(unclear) + len(missing),
@@ -723,7 +796,6 @@ async def analyze_brief(
     brief: str,
     repo: Any = None,
     brief_words: int = 0,
-    previous_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean = (brief or "").strip()
     if len(clean) < 20:
@@ -734,7 +806,7 @@ async def analyze_brief(
 
     if settings.groq_api_key:
         try:
-            extraction, model, failures, repaired = await _groq_extract(clean, previous_state)
+            extraction, model, failures, repaired = await _groq_extract(clean)
             latency_ms = int((time.perf_counter() - started) * 1000)
             logger.info("Groq extraction succeeded with %s in %sms", model, latency_ms)
             await record_analysis_event(
@@ -765,8 +837,47 @@ async def analyze_brief(
                 validation_failed=True,
                 brief_words=words,
             )
-        except Exception as exc:  # noqa: BLE001 - deterministic fallback is a feature
-            logger.warning("Groq extraction unavailable, using local risk model: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - fall through to the Gemini pipeline
+            logger.warning("Groq extraction unavailable, trying Gemini fallback: %s", exc)
+
+    # ── Fallback pipeline: Gemini Flash Lite, same Pydantic contract ──────────
+    if settings.gemini_api_key:
+        try:
+            extraction, model, failures = await _gemini_extract(clean)
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            logger.warning(
+                "Groq failed; Gemini fallback succeeded with %s in %sms", model, latency_ms
+            )
+            await record_analysis_event(
+                repo,
+                engine="gemini",
+                model=model,
+                latency_ms=latency_ms,
+                validation_failed=failures > 0,
+                repaired=failures > 0,
+                brief_words=words,
+            )
+            result = _finalise(extraction, engine="gemini", model=model, fallback=True)
+            result["latency_ms"] = latency_ms
+            result["validation_failures"] = failures
+            return result
+        except _SchemaValidationError as exc:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            logger.error(
+                "Gemini also failed schema validation after %s attempt(s): %s",
+                exc.attempts,
+                exc,
+            )
+            await record_analysis_event(
+                repo,
+                engine="gemini",
+                model=exc.model,
+                latency_ms=latency_ms,
+                validation_failed=True,
+                brief_words=words,
+            )
+        except Exception as exc:  # noqa: BLE001 - the deterministic model is the last resort
+            logger.warning("Gemini fallback unavailable, using local risk model: %s", exc)
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     await record_analysis_event(

@@ -164,7 +164,22 @@ export default function AnnotatedBriefPanel({
       (analysis.unclear?.length || 0) +
       (analysis.missing?.length || 0)
     : 0;
-  const latency = typeof analysis?.latency_ms === "number" ? analysis.latency_ms / 1000 : null;
+  // A cache hit must never show the cache read time (~0.02s). The backend sends
+  // the first-run latency as `original_latency`; while the draft is edited the
+  // cached state stops being true, so the badge goes back to the live extraction.
+  // Autosave clears `dirty`, so the authoritative test is the draft against the
+  // text the extraction was produced from.
+  const analyzedText =
+    typeof analysis?.analyzed_text === "string" ? analysis.analyzed_text.trim() : null;
+  const cached =
+    Boolean(analysis?.is_cached) &&
+    (analyzedText === null ? !dirty : analyzedText === value.trim());
+  const latencyMs = cached
+    ? typeof analysis?.original_latency === "number"
+      ? analysis.original_latency
+      : analysis?.latency_ms
+    : analysis?.latency_ms;
+  const latency = typeof latencyMs === "number" ? latencyMs / 1000 : null;
 
   // Park each remark just above the phrase it belongs to, the way a teacher
   // would write it. Clamp inside the paper and nudge when two remarks collide.
@@ -223,7 +238,7 @@ export default function AnnotatedBriefPanel({
   }
 
   return (
-    <section className="glass relative flex min-h-[520px] flex-col overflow-hidden rounded-2xl lg:min-h-0">
+    <section className="glass relative flex min-h-[440px] flex-col overflow-hidden rounded-2xl sm:min-h-[520px] lg:min-h-0">
       <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-3">
         <span className="inline-flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.16em] text-ink-300">
           <FileText className="h-3 w-3 text-accent-rose/80" aria-hidden="true" />
@@ -242,9 +257,11 @@ export default function AnnotatedBriefPanel({
           <span
             className={cn(
               "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[8.5px] uppercase tracking-[0.16em]",
-              analysis
-                ? "border-accent-violet/30 bg-accent-violet/[0.08] text-accent-violet"
-                : "border-white/[0.08] bg-white/[0.03] text-ink-400"
+              cached
+                ? "border-white/[0.1] bg-white/[0.03] text-ink-300"
+                : analysis
+                  ? "border-accent-violet/30 bg-accent-violet/[0.08] text-accent-violet"
+                  : "border-white/[0.08] bg-white/[0.03] text-ink-400"
             )}
           >
             {analyzing ? (
@@ -253,15 +270,17 @@ export default function AnnotatedBriefPanel({
               <span
                 className={cn(
                   "h-1 w-1 rounded-full",
-                  analysis ? "bg-accent-violet" : "bg-ink-500"
+                  cached ? "bg-ink-400" : analysis ? "bg-accent-violet" : "bg-ink-500"
                 )}
               />
             )}
             {analyzing
               ? "Analyzing…"
-              : analysis
-                ? `Analyzed · ${latency === null ? "done" : `${latency.toFixed(1)}s`}`
-                : "Awaiting parse"}
+              : cached
+                ? `Brief unchanged • ${latency === null ? "stored" : `${latency.toFixed(1)}s`}`
+                : analysis
+                  ? `Analyzed · ${latency === null ? "done" : `${latency.toFixed(1)}s`}`
+                  : "Awaiting parse"}
           </span>
         </div>
       </div>

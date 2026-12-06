@@ -308,7 +308,7 @@ function HeroPreview() {
           <Layers className="h-3 w-3" />
         </span>
         <div>
-          <p className="text-[9px] font-medium text-white">Structured by Groq</p>
+          <p className="text-[9px] font-medium text-white">Powered by gpt-oss-20b</p>
           <p className="text-[7.5px] text-ink-500">Pydantic · 0 unvalidated fields</p>
         </div>
       </div>

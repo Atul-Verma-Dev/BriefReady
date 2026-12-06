@@ -169,18 +169,35 @@ async def analyze_project(
 
     previous_state = record.get("brief_state") or {}
     previous_analysis = previous_state.get("analysis")
+    analyzed_text = previous_state.get("analyzed_text")
 
-    # Determinism guard: an unchanged brief must never produce a different score,
-    # so re-analyzing identical text returns the stored analysis untouched.
-    if previous_analysis and brief == (record.get("brief_text") or "").strip():
-        return ProjectOut(**serialize_project(record))
+    # Determinism guard: only the exact text that produced the stored analysis may
+    # skip the model. Comparing against brief_text would be wrong — autosave writes
+    # the edited draft into brief_text before the user clicks Re-analyze, so every
+    # re-analysis looked "unchanged" and never reached the LLM.
+    unchanged = (
+        analyzed_text is not None and brief == str(analyzed_text).strip()
+    )
+    if previous_analysis and unchanged:
+        # Cache hit. Returning here means analyze_brief() is never called, and that
+        # function owns the only write to the analysis telemetry table — so a repeat
+        # click can neither log a fake ~20ms run nor drag the latency average down.
+        # The payload carries the original computation time so the UI can say so.
+        payload = serialize_project(record)
+        view = payload.get("analysis")
+        if view:
+            original = view.get("latency_ms")
+            view["is_cached"] = True
+            view["original_latency"] = original
+            # Never expose the cache read time as the analysis latency.
+            view["latency_ms"] = original
+        return ProjectOut(**payload)
 
     try:
         analysis = await analyze_brief(
             brief,
             repo=repo,
             brief_words=len(brief.split()),
-            previous_state=previous_analysis,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -192,6 +209,9 @@ async def analyze_project(
 
     state = {
         "analysis": analysis,
+        # The exact text this analysis came from, so a later edit is never mistaken
+        # for "nothing changed" once autosave has updated brief_text.
+        "analyzed_text": brief,
         # Answers survive a re-analysis instead of being silently discarded.
         "client_answers": previous_state.get("client_answers") or {},
         "client_submission": previous_state.get("client_submission"),

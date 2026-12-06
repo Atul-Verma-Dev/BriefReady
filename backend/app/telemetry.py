@@ -8,6 +8,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 MODEL_FAMILY = "gpt-oss"
+PRIMARY_MODEL = "openai/gpt-oss-20b"
+SECONDARY_MODEL = "gemini-3.5-flash-lite"
 EVENT_LIMIT = 5000
 
 
@@ -64,8 +66,13 @@ async def telemetry_snapshot(repo: Any) -> dict[str, Any]:
 
     primary = [event for event in events if MODEL_FAMILY in str(event.get("model") or "")]
     groq_events = [event for event in events if event.get("engine") == "groq"]
-    latency_source = primary or groq_events
-    latencies = [int(event.get("latency_ms") or 0) for event in latency_source]
+    gemini_events = [
+        event
+        for event in events
+        if event.get("engine") == "gemini" or "gemini" in str(event.get("model") or "")
+    ]
+    # The latency card is a primary-pipeline metric; fallback timing never pollutes it.
+    latencies = [int(event.get("latency_ms") or 0) for event in primary]
 
     total = len(events)
     validation_failures = sum(1 for event in events if event.get("validation_failed"))
@@ -111,6 +118,22 @@ async def telemetry_snapshot(repo: Any) -> dict[str, Any]:
     primary_failures = sum(1 for event in primary if event.get("validation_failed"))
     last_event = events[0].get("created_at") if events else None
 
+    def _pipeline(role: str, engine: str, model: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        latency = [int(row.get("latency_ms") or 0) for row in rows]
+        return {
+            "role": role,
+            "engine": engine,
+            "model": model,
+            "runs": len(rows),
+            "avg_latency_ms": round(sum(latency) / len(latency)) if latency else None,
+            "failures": sum(1 for row in rows if row.get("validation_failed")),
+        }
+
+    pipelines = [
+        _pipeline("Primary", "groq", PRIMARY_MODEL, primary),
+        _pipeline("Secondary", "gemini", SECONDARY_MODEL, gemini_events),
+    ]
+
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model_family": MODEL_FAMILY,
@@ -129,8 +152,10 @@ async def telemetry_snapshot(repo: Any) -> dict[str, Any]:
         ),
         "repaired_responses": repaired,
         "groq_runs": groq,
+        "gemini_runs": len(gemini_events),
         "fallback_runs": heuristic,
         "primary_runs": len(primary),
+        "pipelines": pipelines,
         "last_analysis_at": last_event,
         "models": model_rows[:6],
         "trend": list(buckets.values()),

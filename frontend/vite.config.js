@@ -9,7 +9,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     allowedHosts: [
-      "cigarette-trust-forget-edgar.trycloudflare.com"
+      "cigarette-trust-forget-edgar.trycloudflare.com","comfort-commerce-finish-missing.trycloudflare.com"
     ],
     proxy: {
       "/api": {

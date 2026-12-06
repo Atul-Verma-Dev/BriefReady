@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { api } from "../lib/api";
-import { clearSession } from "../lib/session";
+import { clearSession, renewSession } from "../lib/session";
 import AuthModal from "./AuthModal";
 import NameModal from "./NameModal";
 import { useToast } from "./Toast";
@@ -69,6 +69,7 @@ export function AuthProvider({ children }) {
   const [open, setOpen] = useState(false);
   const [nameOpen, setNameOpen] = useState(false);
   const promptedRef = useRef(false);
+  const switchingRef = useRef(false);
   const emailRef = useRef(email);
 
   useEffect(() => {
@@ -124,7 +125,11 @@ export function AuthProvider({ children }) {
   }, [applyIdentity, needsName]);
 
   const openAuth = useCallback(() => setOpen(true), []);
-  const closeAuth = useCallback(() => setOpen(false), []);
+  const closeAuth = useCallback(() => {
+    // Closing without verifying must leave the current session untouched.
+    switchingRef.current = false;
+    setOpen(false);
+  }, []);
   const closeName = useCallback(() => {
     markAsked(emailRef.current);
     setNameOpen(false);
@@ -134,6 +139,20 @@ export function AuthProvider({ children }) {
     async (linkedEmail) => {
       setEmailState(linkedEmail);
       writeStorage(EMAIL_KEY, linkedEmail);
+
+      if (switchingRef.current) {
+        // Switch Account: the old identity was already detached and the session
+        // renewed, so this claim belongs to the new account only.
+        switchingRef.current = false;
+        toast({
+          title: "Account switched",
+          description: `Signed in as ${linkedEmail}. Loading that workspace…`,
+          type: "success",
+        });
+        setTimeout(() => window.location.assign("/dashboard"), 1200);
+        return;
+      }
+
       toast({
         title: "Workspace saved & synced",
         description: `${linkedEmail} now owns this workspace. Existing briefs were merged, not overwritten.`,
@@ -178,6 +197,41 @@ export function AuthProvider({ children }) {
     [toast]
   );
 
+  /**
+   * Switch Account only opens the OTP modal. Nothing about the current session is
+   * touched until a code is actually verified, so cancelling is a true no-op.
+   */
+  const switchAccount = useCallback(() => {
+    switchingRef.current = true;
+    setOpen(true);
+  }, []);
+
+  /**
+   * Called right before a code is verified. When the person is switching, the old
+   * identity is detached and a fresh anonymous session is minted so the new account
+   * can only ever claim its own workspace. Verifying the same email keeps the
+   * current session (and its briefs) intact.
+   */
+  const prepareSwitch = useCallback(async (nextEmail) => {
+    if (!switchingRef.current) return;
+    const target = nextEmail ? String(nextEmail).toLowerCase() : null;
+    const current = emailRef.current ? String(emailRef.current).toLowerCase() : null;
+    if (target && current && target === current) return;
+
+    try {
+      await api.signOut();
+    } catch {
+      /* an unreachable API must not block the switch */
+    }
+    renewSession();
+    emailRef.current = null;
+    setEmailState(null);
+    setNameState(null);
+    writeStorage(EMAIL_KEY, null);
+    writeStorage(NAME_KEY, null);
+    promptedRef.current = false;
+  }, []);
+
   const signOut = useCallback(async () => {
     try {
       await api.signOut();
@@ -210,14 +264,31 @@ export function AuthProvider({ children }) {
       saveName,
       closeName,
       signOut,
+      switchAccount,
+      prepareSwitch,
     }),
-    [email, name, openAuth, closeAuth, saveName, closeName, signOut]
+    [
+      email,
+      name,
+      openAuth,
+      closeAuth,
+      saveName,
+      closeName,
+      signOut,
+      switchAccount,
+      prepareSwitch,
+    ]
   );
 
   return (
     <AuthContext.Provider value={value}>
       {children}
-      <AuthModal open={open} onClose={closeAuth} onLinked={handleLinked} />
+      <AuthModal
+        open={open}
+        onClose={closeAuth}
+        onLinked={handleLinked}
+        beforeVerify={prepareSwitch}
+      />
       <NameModal open={nameOpen} onClose={closeName} onSave={saveName} />
     </AuthContext.Provider>
   );

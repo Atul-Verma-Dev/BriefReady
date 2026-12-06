@@ -12,6 +12,7 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   TriangleAlert,
 } from "lucide-react";
 import Logo from "../components/ui/Logo";
@@ -94,6 +95,15 @@ export default function SystemStatus() {
     }, 15000);
     return () => clearInterval(interval);
   }, [load]);
+
+  const ledger = useMemo(() => {
+    const pipelines = data?.pipelines || [];
+    const known = new Set(pipelines.map((row) => row.model));
+    const extras = (data?.models || []).filter((row) => !known.has(row.model));
+    return { pipelines, extras };
+  }, [data]);
+  const ledgerEmpty =
+    ledger.pipelines.every((row) => !row.runs) && ledger.extras.length === 0;
 
   const trend = data?.trend || [];
   const trendMax = useMemo(
@@ -183,7 +193,7 @@ export default function SystemStatus() {
               />
               <Metric
                 icon={Clock3}
-                label="Avg gpt-oss-120b latency"
+                label="Avg GPT-OSS-20B latency"
                 value={ms(data?.avg_latency_ms)}
                 note={
                   data?.p95_latency_ms
@@ -272,26 +282,32 @@ export default function SystemStatus() {
             </div>
 
             <div className="mt-4 space-y-1">
-              {(data?.models || []).length === 0 ? (
+              {ledgerEmpty ? (
                 <p className="rounded-xl border border-dashed border-white/[0.08] px-3 py-6 text-center text-[11px] text-ink-400">
                   No extraction runs recorded yet. Analyze a brief to populate the ledger.
                 </p>
               ) : (
-                data.models.map((row) => (
+                ledger.pipelines.map((row) => (
                   <div
-                    key={row.model}
+                    key={`${row.role}-${row.model}`}
                     className="flex items-center gap-3 rounded-xl border border-white/[0.055] bg-white/[0.02] px-3 py-2.5"
                   >
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-ink-300">
-                      {String(row.model).includes("gpt-oss") ? (
-                        <BrainCircuit className="h-3.5 w-3.5" />
+                      {row.role === "Primary" ? (
+                        <BrainCircuit className="h-3.5 w-3.5 text-accent-violet" />
                       ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <Sparkles className="h-3.5 w-3.5 text-accent-amber" />
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-mono text-[10.5px] text-ink-100">{row.model}</p>
+                      <p className="flex items-center gap-1.5 truncate font-mono text-[10.5px] text-ink-100">
+                        <span className="rounded border border-white/[0.08] px-1 py-px font-sans text-[8px] uppercase tracking-[0.1em] text-ink-400">
+                          {row.role}
+                        </span>
+                        <span className="truncate">{row.model}</span>
+                      </p>
                       <p className="mt-0.5 text-[9.5px] text-ink-500">
+                        {row.engine === "groq" ? "Groq · " : "Gemini · "}
                         {row.runs} run{row.runs === 1 ? "" : "s"} · {ms(row.avg_latency_ms)} avg
                       </p>
                     </div>
@@ -307,23 +323,49 @@ export default function SystemStatus() {
                   </div>
                 ))
               )}
+
+              {ledger.extras.map((row) => (
+                <div
+                  key={row.model}
+                  className="flex items-center gap-3 rounded-xl border border-white/[0.055] bg-white/[0.02] px-3 py-2.5"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-ink-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-mono text-[10.5px] text-ink-100">{row.model}</p>
+                    <p className="mt-0.5 text-[9.5px] text-ink-500">
+                      {row.runs} run{row.runs === 1 ? "" : "s"} · {ms(row.avg_latency_ms)} avg
+                    </p>
+                  </div>
+                  {row.failures > 0 ? (
+                    <span className="rounded-md border border-accent-rose/20 bg-accent-rose/[0.07] px-1.5 py-0.5 font-mono text-[8.5px] text-accent-rose">
+                      {row.failures} caught
+                    </span>
+                  ) : (
+                    <span className="rounded-md border border-accent-lime/20 bg-accent-lime/[0.06] px-1.5 py-0.5 font-mono text-[8.5px] text-accent-lime/90">
+                      clean
+                    </span>
+                  )}
+                </div>
+              ))}
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2">
               <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
                 <p className="text-[8.5px] uppercase tracking-[0.14em] text-ink-500">
-                  Groq runs
+                  Primary runs
                 </p>
                 <p className="num mt-1 text-[16px] font-semibold text-accent-violet">
-                  {data?.groq_runs ?? 0}
+                  {data?.primary_runs ?? 0}
                 </p>
               </div>
               <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
                 <p className="text-[8.5px] uppercase tracking-[0.14em] text-ink-500">
-                  Local fallbacks
+                  Gemini fallbacks
                 </p>
-                <p className="num mt-1 text-[16px] font-semibold text-accent-cyan">
-                  {data?.fallback_runs ?? 0}
+                <p className="num mt-1 text-[16px] font-semibold text-accent-amber">
+                  {data?.gemini_runs ?? 0}
                 </p>
               </div>
             </div>

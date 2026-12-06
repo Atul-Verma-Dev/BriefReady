@@ -31,6 +31,8 @@ class Settings:
     groq_api_key: str | None
     groq_model: str
     groq_fallback_model: str
+    gemini_api_key: str | None
+    gemini_model: str
     brevo_api_key: str | None
     brevo_sender_email: str
     brevo_sender_name: str
@@ -48,6 +50,15 @@ def load_settings() -> Settings:
         groq_api_key=(os.getenv("GROQ_API_KEY") or "").strip() or None,
         groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip(),
         groq_fallback_model=os.getenv("GROQ_FALLBACK_MODEL", "llama-3.3-70b-versatile").strip(),
+        # Second inference pipeline. Either env name works; GOOGLE_API_KEY is what the
+        # Gemini console gives you, GEMINI_API_KEY is the more explicit alias.
+        gemini_api_key=(
+            (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip() or None
+        ),
+        gemini_model=(
+            os.getenv("GEN_MODEL_FLASH", "gemini-3.5-flash-lite").strip()
+            or "gemini-3.5-flash-lite"
+        ),
         brevo_api_key=(os.getenv("BREVO_API_KEY") or "").strip() or None,
         brevo_sender_email=os.getenv("BREVO_SENDER_EMAIL", "no-reply@briefready.app").strip(),
         brevo_sender_name=os.getenv("BREVO_SENDER_NAME", "BriefReady").strip(),

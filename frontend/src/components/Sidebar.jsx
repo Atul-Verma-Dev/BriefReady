@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   Link2,
   LockKeyhole,
+  LogIn,
   LogOut,
   Plus,
   ShieldCheck,
@@ -195,9 +196,10 @@ export default function Sidebar({
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="mt-2.5 w-full rounded-lg border border-accent-violet/25 bg-accent-violet/[0.07] py-1.5 text-[11px] font-medium text-accent-violet transition hover:bg-accent-violet/[0.13] hover:text-white"
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-accent-violet/25 bg-accent-violet/[0.07] py-1.5 text-[11px] font-medium text-accent-violet transition hover:bg-accent-violet/[0.13] hover:text-white"
               >
-                Save &amp; Sync Workspace
+                <LogIn className="h-3 w-3" />
+                Sign in
               </button>
             </div>
           )}

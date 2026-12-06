@@ -24,7 +24,7 @@ For the Round 2 submission, we are building a fully functional, end-to-end scopi
 
 * **Frontend:** **React + Vite** (Tailwind CSS, Framer Motion for UI polish). Handles local state math for Scope Health and Regex text highlighting.
 * **Backend:** **FastAPI + Python**.
-* **AI Extraction:** **Groq API (`llama3-70b-8192`)**.
+* **AI Extraction:** **Groq API (`openai/gpt-oss-20b`)** with a **Gemini (`gemini-3.5-flash-lite`)** fallback pipeline and a deterministic local analyst as the last resort.
 * **Data Validation:** **Pydantic** (Crucial: prevents React crashes by catching AI hallucinations on the backend before they reach the UI).
 * **Database:** **Neon PostgreSQL**. Using a single `projects` table with a `brief_state` **JSONB** column to allow rapid iterations without complex schema migrations during the 72-hour sprint.
 * **Authentication:** **Brevo API** for lightweight email OTP delivery.

@@ -4,13 +4,26 @@ import RadialGauge from "./ui/RadialGauge";
 import { cn } from "../lib/utils";
 import { healthBand } from "../lib/health";
 
+/** "openai/gpt-oss-20b" -> "gpt-oss-20b" */
+function shortModel(model) {
+  const value = String(model || "").trim();
+  return value.includes("/") ? value.split("/").pop() : value;
+}
+
 function engineMeta(analysis) {
   if (!analysis) {
     return { label: "Not parsed", className: "border-white/[0.08] bg-white/[0.03] text-ink-400" };
   }
+  const model = shortModel(analysis.model_used || analysis.model);
+  if (analysis.fallback || analysis.engine === "gemini") {
+    return {
+      label: `${model || "gemini-3.5-flash-lite"} · Fallback Model`,
+      className: "border-accent-amber/25 bg-accent-amber/[0.07] text-accent-amber",
+    };
+  }
   if (analysis.engine === "groq") {
     return {
-      label: analysis.model?.includes("llama") ? "Groq · llama 3" : "Groq · structured",
+      label: model || "gpt-oss-20b",
       className: "border-accent-violet/20 bg-accent-violet/[0.07] text-accent-violet",
     };
   }

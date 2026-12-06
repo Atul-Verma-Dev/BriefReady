@@ -1,12 +1,24 @@
-import { useEffect, useRef } from "react";
-import { Bell, ChevronDown, ChevronRight, Menu, Search } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeftRight,
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  LogIn,
+  LogOut,
+  Menu,
+  Search,
+  UserRound,
+} from "lucide-react";
 import Avatar from "./ui/Avatar";
 import { useAuth } from "./AuthProvider";
 import { cn } from "../lib/utils";
 
 export default function TopBar({ search = "", onSearch, onMenu, onBell, attentionCount = 0 }) {
   const inputRef = useRef(null);
-  const { email, openAuth } = useAuth();
+  const menuRef = useRef(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const { email, name, signOut, switchAccount, openAuth } = useAuth();
 
   useEffect(() => {
     function onKeyDown(event) {
@@ -20,6 +32,32 @@ export default function TopBar({ search = "", onSearch, onMenu, onBell, attentio
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    function onPointerDown(event) {
+      if (menuRef.current && !menuRef.current.contains(event.target)) setMenuOpen(false);
+    }
+    function onKeyDown(event) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  async function handleSwitch() {
+    setMenuOpen(false);
+    await switchAccount();
+  }
+
+  async function handleSignOut() {
+    setMenuOpen(false);
+    await signOut();
+  }
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.055] bg-ink-950/70 backdrop-blur-2xl">
@@ -80,20 +118,96 @@ export default function TopBar({ search = "", onSearch, onMenu, onBell, attentio
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={openAuth}
-            className={cn(
-              "flex items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] p-1 pr-2 transition hover:border-white/[0.14] hover:bg-white/[0.055]"
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((open) => !open)}
+              className={cn(
+                "flex items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] p-1 pr-2 transition hover:border-white/[0.14] hover:bg-white/[0.055]",
+                menuOpen && "border-white/[0.14] bg-white/[0.055]"
+              )}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label={email ? `Account menu: ${email}` : "Account menu"}
+            >
+              <Avatar name={name || email || "Guest User"} size="xs" />
+              <span className="hidden max-w-[130px] truncate text-[11.5px] font-medium text-ink-200 xl:block">
+                {name || (email ? email.split("@")[0] : "Save & Sync")}
+              </span>
+              <ChevronDown
+                className={cn(
+                  "hidden h-3 w-3 text-ink-400 transition-transform xl:block",
+                  menuOpen && "rotate-180"
+                )}
+              />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="Account"
+                className="absolute right-0 top-[calc(100%+8px)] z-50 w-[248px] overflow-hidden rounded-2xl border border-white/[0.12] bg-ink-950/[0.98] p-1.5 shadow-[0_30px_80px_-24px_rgba(0,0,0,0.98)] backdrop-blur-2xl"
+              >
+                <div className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5">
+                  <Avatar name={name || email || "Guest User"} size="sm" />
+                  <div className="min-w-0">
+                    <p className="truncate text-[12px] font-medium text-white">
+                      {name || (email ? email.split("@")[0] : "Guest session")}
+                    </p>
+                    <p className="mt-0.5 truncate text-[10.5px] text-ink-400">
+                      {email || "Not saved yet"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="my-1 h-px bg-white/[0.06]" />
+
+                {email ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleSwitch}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12px] font-medium text-ink-200 transition hover:bg-white/[0.055] hover:text-white"
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5 text-ink-400" />
+                      Switch Account
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleSignOut}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12px] font-medium text-ink-200 transition hover:bg-accent-rose/[0.08] hover:text-accent-rose"
+                    >
+                      <LogOut className="h-3.5 w-3.5 text-ink-400" />
+                      Sign Out
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        openAuth();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12px] font-medium text-ink-200 transition hover:bg-white/[0.055] hover:text-white"
+                    >
+                      <LogIn className="h-3.5 w-3.5 text-ink-400" />
+                      Sign in
+                    </button>
+
+                    <p className="flex items-start gap-1.5 px-2.5 pb-1 pt-2 text-[10px] leading-relaxed text-ink-500">
+                      <UserRound className="mt-px h-3 w-3 shrink-0" />
+                      This workspace is a guest session. Sign in to claim it with an email.
+                    </p>
+                  </>
+                )}
+              </div>
             )}
-            aria-label={email ? `Account: ${email}` : "Save and sync workspace with email"}
-          >
-            <Avatar name={email || "Guest User"} size="xs" />
-            <span className="hidden max-w-[130px] truncate text-[11.5px] font-medium text-ink-200 xl:block">
-              {email ? email.split("@")[0] : "Save & Sync"}
-            </span>
-            <ChevronDown className="hidden h-3 w-3 text-ink-400 xl:block" />
-          </button>
+          </div>
         </div>
       </div>
 

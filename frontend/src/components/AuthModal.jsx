@@ -19,7 +19,7 @@ import { cn } from "../lib/utils";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function AuthModal({ open, onClose, onLinked }) {
+export default function AuthModal({ open, onClose, onLinked, beforeVerify }) {
   const [step, setStep] = useState("email");
   const [email, setEmail] = useState("");
   const [digits, setDigits] = useState(Array(6).fill(""));
@@ -96,6 +96,8 @@ export default function AuthModal({ open, onClose, onLinked }) {
     setBusy(true);
     setError("");
     try {
+      // Switching accounts swaps the session only once a code is really verified.
+      if (beforeVerify) await beforeVerify(email);
       const response = await api.verifyOtp(email, code);
       setStep("done");
       onLinked?.(response?.email || email);

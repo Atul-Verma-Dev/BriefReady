@@ -105,7 +105,12 @@ def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
         "verdict": base.get("verdict", ""),
         "engine": base.get("engine", "heuristic"),
         "model": base.get("model"),
+        "model_used": base.get("model_used") or base.get("model"),
+        "fallback": bool(base.get("fallback") or base.get("engine") == "gemini"),
         "latency_ms": base.get("latency_ms"),
+        # The exact text this extraction came from, so the UI can tell a true
+        # cache hit apart from a draft that has been edited since.
+        "analyzed_text": state.get("analyzed_text"),
         "analyzed_at": base.get("analyzed_at"),
         "health_score": compute_health(missing, unclear, risk_flags),
         "question_count": question_count,

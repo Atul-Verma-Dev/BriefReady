@@ -57,7 +57,7 @@ export function ensureSession() {
   return id;
 }
 
-export const sessionId = ensureSession();
+export let sessionId = ensureSession();
 
 /** Drop the anonymous UUID entirely so the next load starts a clean workspace. */
 export function clearSession() {
@@ -69,6 +69,16 @@ export function clearSession() {
   } catch {
     /* storage can be blocked */
   }
+}
+
+/**
+ * Start a brand-new anonymous session in this tab (used by "Switch Account").
+ * Importers read the live binding, so every later API call uses the new UUID.
+ */
+export function renewSession() {
+  clearSession();
+  sessionId = ensureSession();
+  return sessionId;
 }
 
 export function shortSession(id = sessionId, length = 8) {

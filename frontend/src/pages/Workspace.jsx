@@ -89,8 +89,8 @@ function AnalysisSkeleton() {
 
 function WorkspaceSkeleton() {
   return (
-    <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,.92fr)]">
-      <div className="glass flex min-h-[520px] flex-col overflow-hidden rounded-2xl lg:min-h-0">
+    <div className="grid min-h-0 grid-cols-1 flex-1 gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,.92fr)]">
+      <div className="glass flex min-h-[440px] flex-col overflow-hidden rounded-2xl sm:min-h-[520px] lg:min-h-0">
         <div className="flex items-center gap-2.5 border-b border-white/[0.06] px-4 py-3.5">
           <div className="shimmer h-8 w-8 rounded-lg" />
           <div className="space-y-1.5">
@@ -312,10 +312,29 @@ export default function Workspace() {
       applyProject(updated, { resetDraft: true });
       setSavedAt(new Date());
       const parsed = updated.analysis;
+      // The pill in the brief panel reads analysis.latency_ms, so the toast must
+      // read the same server-side number (not the client round-trip) and print
+      // it in the same format, or the two disagree on screen. A cached response
+      // reports the first run's time, never the cache read.
+      const wasCached = Boolean(parsed?.is_cached);
+      const latencyMs = wasCached
+        ? (parsed.original_latency ?? parsed.latency_ms)
+        : typeof parsed?.latency_ms === "number"
+          ? parsed.latency_ms
+          : Math.round(performance.now() - started);
+      const counts = parsed
+        ? `${parsed.confirmed.length} confirmed · ${parsed.unclear.length} unclear · ${parsed.missing.length} missing`
+        : "";
       toast({
-        title: parsed?.engine === "groq" ? "Scope parsed with Groq" : "Scope parsed locally",
+        title: wasCached
+          ? "Brief unchanged"
+          : parsed?.engine === "groq"
+            ? "Scope parsed with Groq"
+            : "Scope parsed locally",
         description: parsed
-          ? `${parsed.confirmed.length} confirmed · ${parsed.unclear.length} unclear · ${parsed.missing.length} missing · ${Math.round(performance.now() - started)}ms`
+          ? wasCached
+            ? `Reused the stored extraction · original run ${(latencyMs / 1000).toFixed(1)}s`
+            : `${counts} · ${(latencyMs / 1000).toFixed(1)}s`
           : "The extraction is ready.",
         type: "success",
       });
@@ -495,7 +514,7 @@ export default function Workspace() {
             </div>
           </div>
         ) : project ? (
-          <div className="grid min-h-0 gap-3 lg:h-full lg:grid-cols-[minmax(0,1.08fr)_minmax(0,.92fr)]">
+          <div className="grid min-h-0 grid-cols-1 gap-3 md:h-full md:grid-cols-2 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,.92fr)]">
             <AnnotatedBriefPanel
               project={project}
               value={draft}

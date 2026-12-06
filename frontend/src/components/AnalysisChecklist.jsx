@@ -334,7 +334,10 @@ export default function AnalysisChecklist({ analysis }) {
             : "Every extracted variable is settled."}
         </p>
         <span className="font-mono text-[8.5px] uppercase tracking-[0.12em] text-ink-600">
-          {analysis.engine || "structured"}
+          {String(analysis.model_used || analysis.model || analysis.engine || "structured")
+            .split("/")
+            .pop()}
+          {analysis.fallback ? " · fallback" : ""}
         </span>
       </div>
     </Spotlight>
