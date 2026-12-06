@@ -47,6 +47,36 @@ export function timeAgo(iso) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+// A "YYYY-MM-DD" trend key is a calendar day, not an instant. `new Date(key)`
+// parses it as UTC midnight, which renders as the previous day west of UTC, so
+// rebuild it at local midnight instead of slicing the raw string.
+export function parseDayKey(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export function formatDayLabel(value, options = { month: "2-digit", day: "2-digit" }) {
+  const date = value instanceof Date ? value : parseDayKey(value);
+  if (!date) return "—";
+  return date.toLocaleDateString(undefined, options);
+}
+
+// Compact chart-axis label: locale-aware parts with a fixed separator, so it
+// stays "12-07" whether the browser would otherwise print 12/07, 07.12 or 07/12.
+export function formatDayKey(value) {
+  const date = value instanceof Date ? value : parseDayKey(value);
+  if (!date) return "—";
+  const parts = new Intl.DateTimeFormat(undefined, {
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const month = parts.find((part) => part.type === "month")?.value ?? "";
+  const day = parts.find((part) => part.type === "day")?.value ?? "";
+  return `${month}-${day}`;
+}
+
 export function wordCount(text = "") {
   return text.trim() ? text.trim().split(/\s+/).length : 0;
 }

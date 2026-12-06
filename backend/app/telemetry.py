@@ -49,12 +49,26 @@ def _percentile(values: list[int], fraction: float) -> int:
     return int(ordered[index])
 
 
-def _day(value: Any) -> str:
-    text = str(value or "")
-    return text[:10] if len(text) >= 10 else "unknown"
+def _local_day(value: Any, tz_offset_minutes: int) -> str:
+    """UTC timestamp -> the calendar day the browser actually displays.
+
+    ``tz_offset_minutes`` is the browser's ``Date#getTimezoneOffset()`` (minutes
+    UTC is ahead of local, so IST is -330). Grouping events by their raw UTC
+    date made "today" lag by one day once local time crossed midnight.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "unknown"
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text[:10] if len(text) >= 10 else "unknown"
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return (stamp - timedelta(minutes=tz_offset_minutes)).date().isoformat()
 
 
-async def telemetry_snapshot(repo: Any) -> dict[str, Any]:
+async def telemetry_snapshot(repo: Any, tz_offset_minutes: int = 0) -> dict[str, Any]:
     events: list[dict[str, Any]] = []
     total_projects = 0
     if repo is not None:
@@ -103,13 +117,15 @@ async def telemetry_snapshot(repo: Any) -> dict[str, Any]:
     ]
     model_rows.sort(key=lambda row: row["runs"], reverse=True)
 
-    today = datetime.now(timezone.utc).date()
+    local_today = (
+        datetime.now(timezone.utc) - timedelta(minutes=tz_offset_minutes)
+    ).date()
     buckets: dict[str, dict[str, int]] = {}
     for offset in range(6, -1, -1):
-        day = (today - timedelta(days=offset)).isoformat()
+        day = (local_today - timedelta(days=offset)).isoformat()
         buckets[day] = {"date": day, "analyses": 0, "failures": 0}
     for event in events:
-        day = _day(event.get("created_at"))
+        day = _local_day(event.get("created_at"), tz_offset_minutes)
         if day in buckets:
             buckets[day]["analyses"] += 1
             if event.get("validation_failed"):
@@ -156,6 +172,7 @@ async def telemetry_snapshot(repo: Any) -> dict[str, Any]:
         "fallback_runs": heuristic,
         "primary_runs": len(primary),
         "pipelines": pipelines,
+        "trend_timezone_offset_minutes": tz_offset_minutes,
         "last_analysis_at": last_event,
         "models": model_rows[:6],
         "trend": list(buckets.values()),

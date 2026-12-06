@@ -39,7 +39,12 @@ const FILTERS = [
   { id: "drafting", label: "Drafting" },
   { id: "pending_client", label: "Pending" },
   { id: "accepted", label: "Accepted" },
+  { id: "declined", label: "Declined" },
 ];
+
+// Pipeline order is commercial urgency, not chronology: needs-action first,
+// archived last. Unknown statuses sink to the bottom instead of winning the sort.
+const STATUS_PRIORITY = { drafting: 0, pending_client: 1, accepted: 2, declined: 3 };
 
 function MetricCard({ icon: Icon, label, value, suffix = "", footer, tone, progress, index = 0 }) {
   const animated = useAnimatedNumber(value, 900);
@@ -175,7 +180,9 @@ export default function Dashboard() {
       0
     );
     return {
-      active: projects.filter((project) => project.status !== "accepted").length,
+      active: projects.filter(
+        (project) => project.status !== "accepted" && project.status !== "declined"
+      ).length,
       analyzedCount: analyzed.length,
       accepted: projects.filter((project) => project.status === "accepted").length,
       pending: projects.filter((project) => project.status === "pending_client").length,
@@ -193,6 +200,7 @@ export default function Dashboard() {
       drafting: projects.filter((project) => project.status === "drafting").length,
       pending_client: projects.filter((project) => project.status === "pending_client").length,
       accepted: projects.filter((project) => project.status === "accepted").length,
+      declined: projects.filter((project) => project.status === "declined").length,
     }),
     [projects]
   );
@@ -207,7 +215,12 @@ export default function Dashboard() {
           .toLowerCase()
           .includes(term);
       })
-      .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+      .sort((a, b) => {
+        const byStatus =
+          (STATUS_PRIORITY[a.status] ?? 9) - (STATUS_PRIORITY[b.status] ?? 9);
+        if (byStatus !== 0) return byStatus;
+        return new Date(b.updated_at) - new Date(a.updated_at);
+      });
   }, [projects, filter, search]);
 
   const activity = useMemo(() => {
@@ -260,8 +273,9 @@ export default function Dashboard() {
   const attentionCount =
     projects.filter(
       (project) =>
-        (typeof project.health_score === "number" && project.health_score < 68) ||
-        Boolean(project.client_submitted_at)
+        project.status !== "declined" &&
+        ((typeof project.health_score === "number" && project.health_score < 68) ||
+          Boolean(project.client_submitted_at))
     ).length || 0;
   const portfolioBand = healthBand(metrics.avg);
 
@@ -439,10 +453,17 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-12">
-          <div id="brief-pipeline" className="scroll-mt-24 xl:col-span-8">
-            <Spotlight className="glass overflow-hidden rounded-2xl" glow="139,124,255">
-              <div className="flex flex-col gap-3 border-b border-white/[0.06] px-4 py-4 sm:flex-row sm:items-center sm:px-5">
+        <div className="mt-4 grid grid-cols-1 items-stretch gap-4 xl:h-[clamp(520px,calc(100dvh-20rem),880px)] xl:grid-cols-12 xl:grid-rows-[minmax(0,1fr)]">
+          <div
+            id="brief-pipeline"
+            className="flex min-w-0 scroll-mt-24 flex-col xl:col-span-8 xl:min-h-0"
+          >
+            <Spotlight
+              className="glass flex h-full min-h-0 flex-col overflow-hidden rounded-2xl xl:flex-1"
+              contentClassName="flex min-h-0 flex-1 flex-col"
+              glow="139,124,255"
+            >
+              <div className="flex shrink-0 flex-col gap-3 border-b border-white/[0.06] px-4 py-4 sm:flex-row sm:items-center sm:px-5">
                 <div className="flex items-center gap-2.5">
                   <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-white">Brief pipeline</h2>
                   <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9px] text-ink-300">
@@ -482,7 +503,7 @@ export default function Dashboard() {
                 </button>
               </div>
 
-              <div className="p-2.5 sm:p-3">
+              <div className="flex min-h-0 flex-1 flex-col p-2.5 sm:p-3">
                 {loading ? (
                   <PipelineSkeleton />
                 ) : error && projects.length === 0 ? (
@@ -531,7 +552,8 @@ export default function Dashboard() {
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-0.5">
+                  <div className="pipeline-scroll max-h-[420px] space-y-0.5 overflow-y-auto overscroll-contain pr-1 sm:max-h-[min(62vh,520px)] xl:max-h-none xl:min-h-0 xl:flex-1">
+                    {/* Bounded by the grid row above: matches the activity column exactly and scrolls instead of growing. */}
                     {filteredProjects.map((project, index) => {
                       const band = healthBand(project.health_score);
                       const openQuestions =
@@ -545,7 +567,10 @@ export default function Dashboard() {
                           animate={{ opacity: 1, y: 0 }}
                           transition={{ delay: Math.min(index * 0.04, 0.24), duration: 0.35 }}
                           onClick={() => navigate(`/workspace/${project.id}`)}
-                          className="table-row-glow group flex w-full items-center gap-3 rounded-2xl border border-transparent px-2.5 py-3 text-left transition duration-200 hover:border-white/[0.07] hover:bg-white/[0.025] sm:px-3"
+                          className={cn(
+                            "table-row-glow group flex w-full items-center gap-3 rounded-2xl border border-transparent px-2.5 py-3 text-left transition duration-200 hover:border-white/[0.07] hover:bg-white/[0.025] sm:px-3",
+                            project.status === "declined" && "opacity-55 hover:opacity-100"
+                          )}
                         >
                           <Avatar name={project.client_name || project.title} size="md" />
                           <div className="min-w-0 flex-1">
@@ -614,7 +639,7 @@ export default function Dashboard() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.055] px-5 py-3">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.055] px-5 py-3">
                 <p className="text-[10px] text-ink-500">
                   Open a brief to edit the living notebook and regenerate risk.
                 </p>
@@ -630,7 +655,7 @@ export default function Dashboard() {
             </Spotlight>
           </div>
 
-          <div className="flex flex-col gap-4 xl:col-span-4">
+          <div className="flex min-h-0 flex-col gap-4 xl:col-span-4 xl:h-full">
             <Spotlight className="aurora-card noise relative rounded-2xl border border-white/[0.08] p-5" clip={false}>
               <div className="flex items-center justify-between">
                 <div>
@@ -693,8 +718,12 @@ export default function Dashboard() {
               </button>
             </Spotlight>
 
-            <Spotlight className="glass rounded-2xl p-5" glow="79,227,232">
-              <div className="flex items-center justify-between">
+            <Spotlight
+              className="glass min-h-0 rounded-2xl p-5 xl:flex xl:flex-1 xl:flex-col"
+              contentClassName="xl:flex xl:min-h-0 xl:flex-1 xl:flex-col"
+              glow="79,227,232"
+            >
+              <div className="flex shrink-0 items-center justify-between">
                 <div>
                   <p className="label-caps">Activity</p>
                   <h3 className="mt-1 text-[13px] font-medium text-white">What moved</h3>
@@ -702,7 +731,7 @@ export default function Dashboard() {
                 <Clock3 className="h-4 w-4 text-ink-500" />
               </div>
 
-              <div className="mt-4 space-y-1">
+              <div className="pipeline-scroll mt-4 space-y-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1">
                 {activity.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-white/[0.08] px-3 py-5 text-center text-[11px] text-ink-400">
                     Activity appears here as your pipeline moves.
@@ -726,7 +755,7 @@ export default function Dashboard() {
                 )}
               </div>
 
-              <div className="mt-3 flex items-center gap-1.5 border-t border-white/[0.055] pt-3">
+              <div className="mt-3 flex shrink-0 items-center gap-1.5 border-t border-white/[0.055] pt-3">
                 <span className="status-dot bg-accent-lime" />
                 <p className="text-[9.5px] text-ink-500">
                   Client answers stream in automatically every 8 seconds.

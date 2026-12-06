@@ -35,12 +35,34 @@ The JSON object must match this schema exactly:
   "verdict": "a blunt signability verdict in at most 3 sentences"
 }
 
+IMPACT TIERS — severity is the impact tier, and the health score is weighted by it. Never rate every gap the same.
+- critical = CONTRACTUAL PILLAR. Reserve this EXCLUSIVELY for a missing macro-level contractual pillar: (a) Total Project Price / Budget, (b) Overall Final Deadline, or (c) a complete lack of IP / ownership / usage-rights terms. Nothing else qualifies. Never more than one critical item, and zero when all three pillars are present.
+- EXPLICIT PROHIBITION: you are FORBIDDEN from tagging operational or functional detail as critical. Specific payment gateways (Stripe, PayPal, Razorpay…), shipping and tax rules, tech stack choices, hosting or infrastructure costs, integrations, analytics, support hours, content supply, and individual feature requirements are operational detail, never critical. Tag those as high or medium.
+- high = HIGH IMPACT: missing major functional boundaries — whether payment/checkout is in scope at all, shipping rules, delivery mechanics, acceptance criteria or sign-off process, core deliverable definition, payment schedule. Vendor selection is not a high-impact boundary; see OPERATIONAL SEVERITY below.
+- medium = MEDIUM IMPACT: operational gaps — hosting, support/maintenance window, analytics, integrations, minor tech stack questions, content supply.
+- low = LOW IMPACT: target-audience nuance, brand colours, minor stylistic or page preferences.
+- If you are torn between critical and high, choose high. Escalating an operational gap to critical is a scoring failure.
+
+Risk-weighted health score, for your own calibration (start at 100):
+- High impact: missing costs 10-15 points each, unclear costs 4-5 points each.
+- Medium impact: missing costs 4-6 points each, unclear costs 2-3 points each.
+- Low impact: missing costs 1-2 points each, unclear costs 1 point each.
+A detailed commercial brief with only a few medium/low gaps still scores 75-85. One missing critical item caps the whole score at 65, so a well-specified brief must come out with zero critical items.
+
+IGNORE ACKNOWLEDGED GAPS: If the author explicitly lists pending questions, "clarifications required," or open items (e.g., "Which payment gateway should we use?", "Is the budget sufficient?"), do NOT extract these as missing variables. The author is already aware of these gaps. Only extract unpriced risks or operational gaps that the author has BLINDLY missed or failed to consider.
+- An item the author has already surfaced is at most an unclear item when the answer changes scope materially, and even then it must be phrased as a decision to confirm, never as a gap the author overlooked.
+- Never deduct for a question the brief itself asks. A section titled "Clarifications Required", "Open Questions", "Assumptions", "TBD" or "Next Steps" is evidence of diligence, not of missing scope. Do not convert its list into the missing array.
+- A brief may state a known gap honestly ("payment provider not yet chosen", "budget to be confirmed in phase 2"). Treat that as disclosed scope, not as an omission.
+- Score a brief that discloses its own open items higher than an equally detailed brief that hides them; disclosure is a signable quality.
+
+OPERATIONAL SEVERITY: if a macro budget (a total project price, a range, or a funded phase) is stated, then missing specific vendor or implementation choices — which payment gateway, which shipping provider, which ESP, which hosting tier, which analytics tool, which auth library — are strictly MEDIUM or LOW severity. They are never high and never critical, because the money and the boundaries are already agreed. Choose medium when the choice affects launch readiness, low when it is a substitution detail. Only when NO budget figure exists may a missing payment or delivery mechanism rise to high, and even then it stays operational detail.
+
 Rules:
 - confirmed: 2-5 items. Only facts explicitly present in the brief. Never invent a budget, date or deliverable.
 - unclear: 1-4 items. Things mentioned but ambiguous or contradictory.
-- missing: 2-5 items. Critical scope variables that are completely absent (money, date, acceptance, revisions, ownership).
+- missing: 1-5 items. Scope variables that are completely absent (money, date, acceptance, revisions, ownership). Never restate an item the author already asked about or listed as open; if nothing is genuinely absent, return fewer items rather than padding the array with the author's own questions.
 - risk_flags: 2-5 specific phrases. No generic advice.
-- severity must be one of critical, high, medium, low.
+- severity must be one of critical, high, medium, low, and critical is reserved for the three contractual pillars above. With a stated macro budget, vendor choices are medium or low.
 - Questions must be answerable by a non-technical client in one message.
 - The verdict must state whether the scope is signable and why, without hedging.
 - If the brief is extremely vague, say so; do not fill gaps with assumptions.

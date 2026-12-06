@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 export default function Spotlight({
   children,
   className = "",
+  contentClassName = "",
   glow = "139,124,255",
   clip = true,
   as: Tag = "div",
@@ -44,7 +45,7 @@ export default function Spotlight({
           background: `radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), rgba(${glow},0.14), transparent 58%)`,
         }}
       />
-      <div className="relative z-[1]">{children}</div>
+      <div className={cn("relative z-[1]", contentClassName)}>{children}</div>
     </Tag>
   );
 }

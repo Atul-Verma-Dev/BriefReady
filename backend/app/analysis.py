@@ -14,17 +14,42 @@ def compute_health(
     unclear: list[dict[str, Any]] | None = None,
     risk_flags: list[str] | None = None,
 ) -> int:
-    """A transparent, deterministic health score. Higher is safer to sign."""
+    """A transparent, risk-weighted health score. Higher is safer to sign.
+
+    Deductions are weighted by impact tier and state, and a single missing
+    critical commercial element caps the score below the signable band.
+    """
     missing = missing or []
     unclear = unclear or []
     risk_flags = risk_flags or []
-    score = (
-        100
-        - min(58, len(missing) * 13)
-        - min(26, len(unclear) * 6)
-        - min(12, len(risk_flags) * 3)
+
+    score = 100
+    penalties = {"critical": 15, "high": 8, "medium": 4, "low": 2}
+
+    # 1. Deduct for missing variables
+    for item in missing:
+        sev = str((item or {}).get("severity", "medium")).lower()
+        score -= penalties.get(sev, 8)
+
+    # 2. Deduct for unclear variables (half the penalty of missing)
+    for item in unclear:
+        sev = str((item or {}).get("severity", "medium")).lower()
+        score -= max(1, penalties.get(sev, 8) // 2)
+
+    # 3. Deduct for overarching risk flags
+    score -= len(risk_flags) * 5
+
+    # 4. BUSINESS LOGIC: The Risk Ceiling
+    # If a critical commercial element is completely missing, the brief is inherently risky.
+    # It cannot score in the "safe" zone, regardless of how well-written the rest of it is.
+    has_critical_missing = any(
+        str((item or {}).get("severity", "")).lower() == "critical" for item in missing
     )
-    return max(6, min(100, round(score)))
+    if has_critical_missing and score > 65:
+        score = 65
+
+    # Floor of 10, Ceiling of 100
+    return max(10, min(100, int(score)))
 
 
 def _answer_map(record: dict[str, Any]) -> dict[str, dict[str, str]]:

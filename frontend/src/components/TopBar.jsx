@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
-  Bell,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   LogIn,
   LogOut,
   Menu,
@@ -108,9 +108,10 @@ export default function TopBar({ search = "", onSearch, onMenu, onBell, attentio
             type="button"
             onClick={onBell}
             className="icon-btn relative"
-            aria-label={`Notifications${attentionCount ? `, ${attentionCount} need attention` : ""}`}
+            title="Pending tasks"
+            aria-label={`Pending tasks, jump to the pipeline${attentionCount ? `, ${attentionCount} need attention` : ""}`}
           >
-            <Bell className="h-4 w-4" />
+            <ClipboardList className="h-4 w-4" />
             {attentionCount > 0 && (
               <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-ink-950 bg-accent-rose px-1 text-[8.5px] font-bold text-ink-950">
                 {attentionCount}

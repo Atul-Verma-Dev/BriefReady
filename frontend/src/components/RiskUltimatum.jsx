@@ -7,10 +7,12 @@ import {
   Copy,
   ExternalLink,
   Link2,
+  Loader2,
   LockKeyhole,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  XCircle,
   Zap,
 } from "lucide-react";
 import GlowButton, { buttonStyles } from "./ui/GlowButton";
@@ -28,6 +30,7 @@ export default function RiskUltimatum({
   onGenerate,
   onCopy,
   onAccept,
+  onDecline,
 }) {
   const missing = analysis?.missing || [];
   const unclear = analysis?.unclear || [];
@@ -37,6 +40,9 @@ export default function RiskUltimatum({
   const accepted = project?.status === "accepted";
   const ready = Boolean(analysis) && missing.length === 0 && (score ?? 0) >= 68;
   const answered = analysis?.newly_confirmed?.length || 0;
+  // The two decision buttons are keyed on missing scope only: any unpriced
+  // variable is a commercial risk, whatever the health score says.
+  const risky = missing.length > 0;
 
   const tone = accepted || ready
     ? {
@@ -222,28 +228,16 @@ export default function RiskUltimatum({
               )}
             </div>
           ) : ready ? (
-            <div className="grid gap-2 sm:grid-cols-[1.25fr_1fr]">
-              <GlowButton
-                variant="lime"
-                size="md"
-                icon={ShieldCheck}
-                loading={accepting}
-                onClick={onAccept}
-                className="w-full"
-              >
-                Accept scope
-              </GlowButton>
-              <GlowButton
-                variant="secondary"
-                size="md"
-                icon={Sparkles}
-                onClick={onGenerate}
-                loading={generating}
-                className="w-full"
-              >
-                Send Q&amp;A
-              </GlowButton>
-            </div>
+            <GlowButton
+              variant="secondary"
+              size="md"
+              icon={Sparkles}
+              onClick={onGenerate}
+              loading={generating}
+              className="w-full"
+            >
+              Send Q&amp;A
+            </GlowButton>
           ) : (
             <>
               <GlowButton
@@ -265,6 +259,68 @@ export default function RiskUltimatum({
             </>
           )}
         </div>
+
+        {!accepted && analysis && (
+          <div className="mt-4 border-t border-white/[0.055] pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="label-caps">Your call</span>
+              <span
+                className={cn(
+                  "text-[8.5px] font-semibold uppercase tracking-[0.12em]",
+                  risky ? "text-red-400/80" : "text-emerald-400/80"
+                )}
+              >
+                {risky
+                  ? `${missing.length} unpriced ${missing.length === 1 ? "variable" : "variables"}`
+                  : "fully priced"}
+              </span>
+            </div>
+
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={onAccept}
+                aria-busy={accepting}
+                className={cn(
+                  "group inline-flex h-10 items-center justify-center gap-2 rounded-xl border text-[12.5px] font-semibold transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950 active:scale-[.985]",
+                  risky
+                    ? "border-red-500/50 bg-red-500/10 text-red-500 hover:border-red-500/70 hover:bg-red-500/15 focus-visible:ring-red-500/40"
+                    : "border-emerald-400/40 bg-emerald-500 text-white shadow-[0_16px_38px_-18px_rgba(16,185,129,.9)] hover:bg-emerald-400 focus-visible:ring-emerald-500/40",
+                  accepting && "opacity-70"
+                )}
+              >
+                {accepting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                {risky ? "Accept anyway" : "Accept scope"}
+              </button>
+
+              <button
+                type="button"
+                onClick={onDecline}
+                className={cn(
+                  "group inline-flex h-10 items-center justify-center gap-2 rounded-xl border text-[12.5px] font-semibold transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950 active:scale-[.985]",
+                  risky
+                    ? "border-emerald-400/40 bg-emerald-500 text-white shadow-[0_16px_38px_-18px_rgba(16,185,129,.9)] hover:bg-emerald-400 focus-visible:ring-emerald-500/40"
+                    : "border-red-500/25 bg-red-500/10 text-red-500 hover:border-red-500/40 hover:bg-red-500/[0.14] focus-visible:ring-red-500/40"
+                )}
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                Decline
+              </button>
+            </div>
+
+            <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-[9.5px] leading-relaxed text-ink-500">
+              {risky
+                ? `Accepting absorbs ${missing.length} unpriced ${
+                    missing.length === 1 ? "variable" : "variables"
+                  } as your risk.`
+                : "Nothing unpriced — accepting is instant, no confirmation."}
+            </p>
+          </div>
+        )}
 
         {!accepted && (unclear.length > 0 || missing.length > 0) && (
           <div className="mt-3 flex items-center justify-between border-t border-white/[0.055] pt-2.5">

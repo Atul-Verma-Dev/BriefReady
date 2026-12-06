@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,7 +8,9 @@ import {
   Fingerprint,
   Loader2,
   RefreshCw,
+  ShieldAlert,
   Sparkles,
+  XCircle,
 } from "lucide-react";
 import AnnotatedBriefPanel from "../components/AnnotatedBriefPanel";
 import ScopeThermometer from "../components/ScopeThermometer";
@@ -16,6 +18,7 @@ import AnalysisChecklist from "../components/AnalysisChecklist";
 import RiskUltimatum from "../components/RiskUltimatum";
 import StatusPill from "../components/ui/StatusPill";
 import GlowButton from "../components/ui/GlowButton";
+import ActionModal from "../components/ui/ActionModal";
 import Avatar from "../components/ui/Avatar";
 import { useAuth } from "../components/AuthProvider";
 import { useToast } from "../components/Toast";
@@ -130,6 +133,7 @@ function WorkspaceSkeleton() {
 
 export default function Workspace() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { email, openAuth } = useAuth();
   const { toast } = useToast();
 
@@ -141,6 +145,9 @@ export default function Workspace() {
   const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [accepting, setAccepting] = useState(false);
+  const [declining, setDeclining] = useState(false);
+  const [isAcceptWarningOpen, setAcceptWarningOpen] = useState(false);
+  const [isDeclineModalOpen, setDeclineModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
@@ -394,20 +401,63 @@ export default function Workspace() {
     });
   }
 
-  async function acceptScope() {
+  const missingCount = project?.analysis?.missing?.length || 0;
+
+  async function acceptScope({ force = false } = {}) {
     setAccepting(true);
     try {
-      const updated = await api.acceptProject(id);
+      const updated = await api.acceptProject(id, { force });
       applyProject(updated);
       toast({
-        title: "Scope accepted",
-        description: "The brief is now locked and reflected on your dashboard.",
-        type: "success",
+        title: force ? "Scope accepted with open risk" : "Scope accepted",
+        description: force
+          ? `${missingCount} unpriced ${missingCount === 1 ? "variable was" : "variables were"} absorbed. The brief is locked as yours to defend.`
+          : "The brief is now locked and reflected on your dashboard.",
+        type: force ? "info" : "success",
       });
     } catch (requestError) {
       toast({ title: "Could not accept scope", description: requestError.message, type: "error" });
     } finally {
       setAccepting(false);
+    }
+  }
+
+  // Accept is never disabled: a fully priced brief accepts instantly (frictionless
+  // happy path), an unpriced one intercepts with the risk warning first.
+  function requestAccept() {
+    if (accepting) return;
+    if (missingCount > 0) {
+      setAcceptWarningOpen(true);
+      return;
+    }
+    acceptScope();
+  }
+
+  function confirmAcceptRisk() {
+    setAcceptWarningOpen(false);
+    acceptScope({ force: true });
+  }
+
+  function requestDecline() {
+    if (declining) return;
+    setDeclineModalOpen(true);
+  }
+
+  async function declineBrief() {
+    setDeclining(true);
+    try {
+      await api.declineProject(id);
+      setDeclineModalOpen(false);
+      toast({
+        title: "Brief declined",
+        description: "Archived and cleared from your active briefs.",
+        type: "info",
+      });
+      navigate("/dashboard");
+    } catch (requestError) {
+      toast({ title: "Could not decline the brief", description: requestError.message, type: "error" });
+    } finally {
+      setDeclining(false);
     }
   }
 
@@ -544,7 +594,8 @@ export default function Workspace() {
                       copied={copied}
                       onGenerate={generateLink}
                       onCopy={copyMagicUrl}
-                      onAccept={acceptScope}
+                      onAccept={requestAccept}
+                      onDecline={requestDecline}
                     />
                   </div>
                   <div className="shrink-0">
@@ -559,6 +610,36 @@ export default function Workspace() {
           </div>
         ) : null}
       </div>
+
+      <ActionModal
+        open={isAcceptWarningOpen}
+        onClose={() => setAcceptWarningOpen(false)}
+        onConfirm={confirmAcceptRisk}
+        icon={ShieldAlert}
+        tone="danger"
+        eyebrow="Unpriced risk"
+        title={`Absorb ${missingCount} missing ${missingCount === 1 ? "variable" : "variables"}?`}
+        description={`This request has ${missingCount} missing ${
+          missingCount === 1 ? "variable" : "variables"
+        }. Accepting means absorbing unpriced risk — you own the scope you never priced.`}
+        confirmLabel="Accept anyway"
+        cancelLabel="Keep working"
+        loading={accepting}
+      />
+
+      <ActionModal
+        open={isDeclineModalOpen}
+        onClose={() => setDeclineModalOpen(false)}
+        onConfirm={declineBrief}
+        icon={XCircle}
+        tone="warning"
+        eyebrow="Archive brief"
+        title="Decline this brief?"
+        description="Are you sure you want to decline? This will archive the brief and clear it from your active briefs."
+        confirmLabel="Decline brief"
+        cancelLabel="Keep it open"
+        loading={declining}
+      />
     </div>
   );
 }

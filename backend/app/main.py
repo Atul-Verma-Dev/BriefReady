@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
@@ -62,9 +62,19 @@ async def root() -> dict:
 
 
 @app.get("/api/telemetry", tags=["meta"])
-async def telemetry(request: Request) -> dict:
+async def telemetry(
+    request: Request,
+    tz_offset: int = Query(
+        0,
+        ge=-840,
+        le=840,
+        description="Browser Date#getTimezoneOffset() in minutes; groups the daily trend into local days.",
+    ),
+) -> dict:
     """Public, read-only platform metrics. No session, no project content."""
-    snapshot = await telemetry_snapshot(getattr(request.app.state, "repo", None))
+    snapshot = await telemetry_snapshot(
+        getattr(request.app.state, "repo", None), tz_offset_minutes=tz_offset
+    )
     snapshot["database"] = getattr(request.app.state, "repo_kind", "unknown")
     snapshot["groq_configured"] = bool(settings.groq_api_key)
     return snapshot

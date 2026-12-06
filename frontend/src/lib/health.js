@@ -91,6 +91,13 @@ export function statusMeta(status) {
         pill: "border-accent-lime/20 bg-accent-lime/[0.08] text-accent-lime",
         icon: "check",
       };
+    case "declined":
+      return {
+        label: "Declined",
+        dot: "bg-ink-400",
+        pill: "border-white/[0.08] bg-white/[0.03] text-ink-400",
+        icon: "archive",
+      };
     case "drafting":
     default:
       return {

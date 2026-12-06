@@ -18,7 +18,7 @@ import {
 import Logo from "../components/ui/Logo";
 import GlowButton from "../components/ui/GlowButton";
 import { api } from "../lib/api";
-import { cn, timeAgo } from "../lib/utils";
+import { cn, formatDayKey, timeAgo } from "../lib/utils";
 
 function ms(value) {
   if (value === null || value === undefined) return "—";
@@ -254,7 +254,7 @@ export default function SystemStatus() {
                       )}
                     </div>
                     <span className="text-center font-mono text-[8px] text-ink-500">
-                      {point.date?.slice(5)}
+                      {formatDayKey(point.date)}
                     </span>
                   </div>
                 );

@@ -222,7 +222,11 @@ async def analyze_project(
             "brief_text": brief,
             "brief_state": state,
             "health_score": analysis["health_score"],
-            "status": "drafting" if record.get("status") != "pending_client" else "pending_client",
+            # A declined brief stays archived when it is re-extracted; a client-sent
+            # one keeps its portal status. Everything else returns to drafting.
+            "status": record.get("status")
+            if record.get("status") in ("pending_client", "declined")
+            else "drafting",
         },
     )
     if updated is None:
@@ -258,6 +262,7 @@ async def share_project(
 @router.post("/{project_id}/accept", response_model=ProjectOut)
 async def accept_project(
     project_id: str,
+    force: bool = False,
     session_id: str = Depends(get_session_id),
     repo=Depends(get_repository),
 ) -> ProjectOut:
@@ -268,18 +273,40 @@ async def accept_project(
     view = build_analysis_view(record)
     if not view:
         raise HTTPException(status_code=409, detail="Analyze the brief before accepting it.")
-    if view["missing"]:
-        raise HTTPException(
-            status_code=409,
-            detail=f"{len(view['missing'])} missing scope variable(s) must be resolved first.",
-        )
-    if view["health_score"] < 68:
-        raise HTTPException(
-            status_code=409,
-            detail="Scope health must be at least 68 before the scope can be accepted.",
-        )
+
+    # force=true is the explicit "absorb the risk" path behind the workspace warning
+    # modal, where the freelancer has already been told what is unpriced. The default
+    # path keeps the gates, so nothing can bypass them silently.
+    if not force:
+        if view["missing"]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{len(view['missing'])} missing scope variable(s) must be resolved first.",
+            )
+        if view["health_score"] < 68:
+            raise HTTPException(
+                status_code=409,
+                detail="Scope health must be at least 68 before the scope can be accepted.",
+            )
 
     updated = await repo.update(project_id, {"status": "accepted"})
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Brief not found in this session.")
+    return ProjectOut(**serialize_project(updated))
+
+
+@router.post("/{project_id}/decline", response_model=ProjectOut)
+async def decline_project(
+    project_id: str,
+    session_id: str = Depends(get_session_id),
+    repo=Depends(get_repository),
+) -> ProjectOut:
+    """Archive a brief without destroying it: status only, the notebook stays intact."""
+    record = await _owned(repo, project_id, session_id)
+    if record.get("status") == "declined":
+        return ProjectOut(**serialize_project(record))
+
+    updated = await repo.update(project_id, {"status": "declined"})
     if updated is None:
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
     return ProjectOut(**serialize_project(updated))

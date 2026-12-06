@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-ProjectStatus = Literal["drafting", "pending_client", "accepted"]
+ProjectStatus = Literal["drafting", "pending_client", "accepted", "declined"]
 Severity = Literal["critical", "high", "medium", "low"]
 
 
@@ -162,7 +162,12 @@ class AIQuestion(BaseModel):
     label: str = Field(min_length=2, max_length=90)
     question: str = Field(min_length=8, max_length=260)
     why: str = Field(min_length=8, max_length=260)
-    severity: Severity = "high"
+    # Required: every question must carry an impact tier so compute_health can
+    # weight it. A response that omits severity fails validation and is repaired.
+    severity: Severity = Field(
+        ...,
+        description="Impact tier: critical/high break the deal, medium is recoverable, low is cosmetic.",
+    )
 
 
 class AIExtraction(BaseModel):

@@ -39,7 +39,9 @@ export default function Sidebar({
 }) {
   const navigate = useNavigate();
   const { signOut } = useAuth();
-  const activeProjects = projects.filter((project) => project.status !== "accepted").slice(0, 6);
+  const activeProjects = projects
+    .filter((project) => project.status !== "accepted" && project.status !== "declined")
+    .slice(0, 6);
 
   function handleNav(id) {
     if (id === "overview") onOverview?.();

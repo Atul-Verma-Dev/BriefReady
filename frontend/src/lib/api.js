@@ -116,9 +116,17 @@ export const api = {
       timeout: 60000,
     }),
   shareProject: (id) => request(`/projects/${id}/share`, { method: "POST" }),
-  acceptProject: (id) => request(`/projects/${id}/accept`, { method: "POST" }),
+  // force=true is only used after the workspace warning modal has named the
+  // unpriced variables; the safe path keeps the server-side gates.
+  acceptProject: (id, { force = false } = {}) =>
+    request(`/projects/${id}/accept${force ? "?force=true" : ""}`, { method: "POST" }),
+  declineProject: (id) => request(`/projects/${id}/decline`, { method: "POST" }),
 
-  telemetry: () => request("/telemetry", { auth: false, timeout: 12000 }),
+  // The server groups the daily trend by calendar day, so it needs to know
+  // which timezone those days belong to. getTimezoneOffset() is minutes behind
+  // UTC (IST = -330); sending it keeps "today" from reporting as yesterday.
+  telemetry: (tzOffset = new Date().getTimezoneOffset()) =>
+    request(`/telemetry?tz_offset=${tzOffset}`, { auth: false, timeout: 12000 }),
 
   getPublicBrief: (token) =>
     request(`/public/${token}`, { auth: false, timeout: 20000 }),
