@@ -97,6 +97,14 @@ export const api = {
       body: { email, code },
       timeout: 20000,
     }),
+  // Validates a code without claiming the session or burning the code. Used by
+  // "Switch account" so a mistyped digit can never detach a live workspace.
+  checkOtp: (email, code) =>
+    request("/auth/verify-otp", {
+      method: "POST",
+      body: { email, code, claim: false },
+      timeout: 20000,
+    }),
   saveName: (name) =>
     request("/auth/name", { method: "POST", body: { name }, timeout: 12000 }),
   signOut: () => request("/auth/signout", { method: "POST", timeout: 12000 }),

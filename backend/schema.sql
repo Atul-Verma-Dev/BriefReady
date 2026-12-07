@@ -52,3 +52,15 @@ CREATE TABLE IF NOT EXISTS analysis_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_analysis_events_created ON analysis_events (created_at DESC);
+
+-- One row per email awaiting verification. Serverless instances share no memory,
+-- so the code, its expiry and the attempt counter must survive in Postgres.
+CREATE TABLE IF NOT EXISTS otp_codes (
+    email       TEXT PRIMARY KEY,
+    code        TEXT NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    last_sent   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_otp_codes_expires ON otp_codes (expires_at);

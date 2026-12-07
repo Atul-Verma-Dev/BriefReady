@@ -53,6 +53,7 @@ class MemoryRepository:
         self._names: dict[str, str] = {}
         self._accounts: dict[str, str] = {}
         self._session_emails: dict[str, str] = {}
+        self._otps: dict[str, dict[str, Any]] = {}
 
     async def connect(self) -> None:
         return None
@@ -196,6 +197,29 @@ class MemoryRepository:
     async def save_name_for_email(self, email: str, name: str) -> None:
         self._accounts[str(email).lower()] = name
 
+    async def save_otp(
+        self,
+        email: str,
+        code: str,
+        expires_at: Any,
+        last_sent: Any,
+        attempts: int = 0,
+    ) -> None:
+        self._otps[str(email)] = {
+            "email": str(email),
+            "code": str(code),
+            "expires_at": iso(_to_dt(expires_at)),
+            "attempts": max(0, int(attempts or 0)),
+            "last_sent": iso(_to_dt(last_sent)),
+        }
+
+    async def get_otp(self, email: str) -> dict[str, Any] | None:
+        entry = self._otps.get(str(email))
+        return deepcopy(entry) if entry else None
+
+    async def clear_otp(self, email: str) -> None:
+        self._otps.pop(str(email), None)
+
     async def record_analysis_event(self, event: dict[str, Any]) -> None:
         self._events.insert(0, deepcopy(event))
         del self._events[5000:]
@@ -240,8 +264,10 @@ class PostgresRepository:
 
         self.pool = await asyncpg.create_pool(
             dsn=clean_dsn,
-            min_size=1,
-            max_size=8,
+                            # Serverless: every concurrent Vercel instance keeps its own pool,
+                # so a small ceiling is what keeps Neon under its connection limit.
+                min_size=1,
+                max_size=3,
             command_timeout=30,
             **kwargs,
         )
@@ -511,6 +537,53 @@ class PostgresRepository:
                 name,
             )
 
+    async def save_otp(
+        self,
+        email: str,
+        code: str,
+        expires_at: Any,
+        last_sent: Any,
+        attempts: int = 0,
+    ) -> None:
+        async with self.pool.acquire() as connection:
+            await connection.execute(
+                """
+                INSERT INTO otp_codes (email, code, expires_at, attempts, last_sent)
+                VALUES ($1, $2, $3::timestamptz, $4, $5::timestamptz)
+                ON CONFLICT (email) DO UPDATE
+                SET code = EXCLUDED.code,
+                    expires_at = EXCLUDED.expires_at,
+                    attempts = EXCLUDED.attempts,
+                    last_sent = EXCLUDED.last_sent
+                """,
+                str(email),
+                str(code),
+                _to_dt(expires_at) or utcnow(),
+                max(0, int(attempts or 0)),
+                _to_dt(last_sent) or utcnow(),
+            )
+
+    async def get_otp(self, email: str) -> dict[str, Any] | None:
+        async with self.pool.acquire() as connection:
+            row = await connection.fetchrow(
+                """
+                SELECT email, code, expires_at, attempts, last_sent
+                FROM otp_codes
+                WHERE email = $1
+                """,
+                str(email),
+            )
+        if not row:
+            return None
+        entry = dict(row)
+        entry["expires_at"] = iso(entry.get("expires_at"))
+        entry["last_sent"] = iso(entry.get("last_sent"))
+        return entry
+
+    async def clear_otp(self, email: str) -> None:
+        async with self.pool.acquire() as connection:
+            await connection.execute("DELETE FROM otp_codes WHERE email = $1", str(email))
+
     async def record_analysis_event(self, event: dict[str, Any]) -> None:
         async with self.pool.acquire() as connection:
             await connection.execute(
@@ -551,20 +624,31 @@ class PostgresRepository:
             return int(await connection.fetchval("SELECT count(*) FROM projects") or 0)
 
 
-async def build_repository(database_url: str | None) -> Any:
+async def build_repository(
+    database_url: str | None,
+    *,
+    init_schema: bool = True,
+    strict: bool = False,
+) -> Any:
     if database_url:
         postgres = PostgresRepository(database_url)
         try:
             await postgres.connect()
-            await postgres.init_schema()
+            if init_schema:
+                await postgres.init_schema()
             return postgres
         except Exception as exc:  # noqa: BLE001 - demo resilience is intentional
+            await postgres.close()
+            if strict:
+                # Production must never quietly swap in the in-memory store: every
+                # request would answer 200 while writing to a dict nobody can read.
+                logger.error("PostgreSQL is required in production: %s", exc)
+                raise
             logger.error(
                 "Neon/PostgreSQL connection failed (%s). Falling back to the in-memory demo "
                 "store. Data will not persist across restarts.",
                 exc,
             )
-            await postgres.close()
 
     logger.warning("Using the in-memory repository. Set DATABASE_URL to persist to Neon.")
     memory = MemoryRepository()

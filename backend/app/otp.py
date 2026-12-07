@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 
@@ -13,9 +15,6 @@ logger = logging.getLogger(__name__)
 OTP_TTL_SECONDS = 600
 MAX_ATTEMPTS = 5
 RESEND_COOLDOWN_SECONDS = 15
-
-_OTP_STORE: dict[str, dict[str, object]] = {}
-_LAST_SENT: dict[str, float] = {}
 
 
 class OtpError(Exception):
@@ -33,6 +32,22 @@ class OtpRateLimited(OtpError):
 class OtpDeliveryError(OtpError):
     def __init__(self, message: str) -> None:
         super().__init__(message, 502)
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+
+
+def _epoch(value: Any) -> float:
+    """Repository rows come back as ISO strings (memory) or datetimes (Postgres)."""
+    if isinstance(value, datetime):
+        return value.timestamp()
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _email_html(code: str) -> str:
@@ -88,21 +103,24 @@ async def _send_with_brevo(email: str, code: str) -> bool:
         return False
 
 
-async def request_code(email: str) -> tuple[str, str]:
+async def request_code(repo: Any, email: str) -> tuple[str, str]:
+    """Issue a code and persist it.
+
+    State lives in the repository, not a module dict: Vercel may serve the
+    follow-up ``verify-otp`` call from a different function instance.
+    """
     normalised = email.strip().lower()
     now = time.time()
-    last = _LAST_SENT.get(normalised, 0.0)
-    if now - last < RESEND_COOLDOWN_SECONDS:
-        wait = int(RESEND_COOLDOWN_SECONDS - (now - last)) + 1
-        raise OtpRateLimited(f"A code was just sent. Try again in {wait}s.")
+
+    existing = await repo.get_otp(normalised)
+    if existing:
+        wait_for = RESEND_COOLDOWN_SECONDS - (now - _epoch(existing.get("last_sent")))
+        if wait_for > 0:
+            raise OtpRateLimited(f"A code was just sent. Try again in {int(wait_for) + 1}s.")
 
     code = f"{secrets.randbelow(1_000_000):06d}"
-    _OTP_STORE[normalised] = {
-        "code": code,
-        "expires_at": now + OTP_TTL_SECONDS,
-        "attempts": 0,
-    }
-    _LAST_SENT[normalised] = now
+    expires_at = now + OTP_TTL_SECONDS
+    await repo.save_otp(normalised, code, _iso(expires_at), _iso(now))
 
     delivered = await _send_with_brevo(normalised, code)
     if delivered:
@@ -112,28 +130,50 @@ async def request_code(email: str) -> tuple[str, str]:
         logger.info("Development OTP for %s: %s", normalised, code)
         return code, "mock"
 
+    # Never leave a code that was not delivered behind for the client to guess at.
+    await repo.clear_otp(normalised)
     raise OtpDeliveryError(
         "Brevo is not configured. Set BREVO_API_KEY or OTP_DEV_MODE=true for local testing."
     )
 
 
-def verify_code(email: str, code: str) -> None:
+async def verify_code(repo: Any, email: str, code: str, *, consume: bool = True) -> None:
+    """Check a code, raising ``OtpError`` (400/429) when it is unusable.
+
+    ``consume=False`` validates without deleting a good code, so a caller can
+    pre-flight a code before committing an irreversible side effect (e.g. a
+    session switch). Wrong guesses still count against ``MAX_ATTEMPTS``.
+    """
     normalised = email.strip().lower()
-    entry = _OTP_STORE.get(normalised)
+    entry = await repo.get_otp(normalised)
     if not entry:
         raise OtpError("Request a fresh verification code.")
 
-    if time.time() > float(entry["expires_at"]):
-        _OTP_STORE.pop(normalised, None)
+    if time.time() > _epoch(entry.get("expires_at")):
+        await repo.clear_otp(normalised)
         raise OtpError("That code has expired. Request a new one.")
 
-    if int(entry["attempts"]) >= MAX_ATTEMPTS:
-        _OTP_STORE.pop(normalised, None)
+    attempts = int(entry.get("attempts") or 0)
+    if attempts >= MAX_ATTEMPTS:
+        await repo.clear_otp(normalised)
         raise OtpError("Too many failed attempts. Request a new code.", 429)
 
-    if not secrets.compare_digest(str(entry["code"]), str(code)):
-        entry["attempts"] = int(entry["attempts"]) + 1
-        remaining = MAX_ATTEMPTS - int(entry["attempts"])
-        raise OtpError(f"That code is incorrect. {remaining} attempt(s) remaining.")
+    if not secrets.compare_digest(str(entry.get("code")), str(code)):
+        used = attempts + 1
+        if used >= MAX_ATTEMPTS:
+            # Burn the code on the last miss so no further guesses are accepted.
+            await repo.clear_otp(normalised)
+            raise OtpError("Too many failed attempts. Request a new code.", 429)
+        await repo.save_otp(
+            normalised,
+            str(entry.get("code")),
+            entry.get("expires_at"),
+            entry.get("last_sent"),
+            used,
+        )
+        raise OtpError(
+            f"That code is incorrect. {MAX_ATTEMPTS - used} attempt(s) remaining."
+        )
 
-    _OTP_STORE.pop(normalised, None)
+    if consume:
+        await repo.clear_otp(normalised)

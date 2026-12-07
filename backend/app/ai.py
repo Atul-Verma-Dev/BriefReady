@@ -392,7 +392,7 @@ async def _gemini_extract(
     last_error: Exception | None = None
     validation_failures = 0
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=15.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
         for attempt in range(2):
             content = await _post_gemini(client, model, brief)
             try:
@@ -479,7 +479,7 @@ async def merge_answers_into_brief(brief: str, answers: list[dict[str, str]]) ->
         },
     ]
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=15.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
         for model in _model_candidates()[:2]:
             payload: dict[str, Any] = {
                 "model": model,

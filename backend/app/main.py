@@ -20,7 +20,11 @@ logger = logging.getLogger("briefready")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    repository = await build_repository(settings.database_url)
+    repository = await build_repository(
+        settings.database_url,
+        init_schema=settings.run_schema_init,
+        strict=settings.environment == "production",
+    )
     app.state.repo = repository
     app.state.repo_kind = getattr(repository, "kind", "unknown")
     logger.info(

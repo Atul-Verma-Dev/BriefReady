@@ -207,16 +207,22 @@ export function AuthProvider({ children }) {
   }, []);
 
   /**
-   * Called right before a code is verified. When the person is switching, the old
-   * identity is detached and a fresh anonymous session is minted so the new account
-   * can only ever claim its own workspace. Verifying the same email keeps the
-   * current session (and its briefs) intact.
+   * Called right before a code is verified. When the person is switching, the code
+   * is pre-flighted first (claim: false), and only a good code detaches the old
+   * identity and mints a fresh anonymous session so the new account can only ever
+   * claim its own workspace. A wrong code throws a 400 here before anything is
+   * touched. Verifying the same email keeps the current session intact.
    */
-  const prepareSwitch = useCallback(async (nextEmail) => {
+  const prepareSwitch = useCallback(async (nextEmail, code) => {
     if (!switchingRef.current) return;
     const target = nextEmail ? String(nextEmail).toLowerCase() : null;
     const current = emailRef.current ? String(emailRef.current).toLowerCase() : null;
     if (target && current && target === current) return;
+
+    // Prove the code FIRST, on a path that only reads: a wrong or expired code
+    // comes back as a 400 and the signed-in workspace is left exactly as it was.
+    // Only a verified code is allowed to detach the old identity.
+    await api.checkOtp(target || "", code || "");
 
     try {
       await api.signOut();

@@ -52,6 +52,10 @@ class OtpRequest(BaseModel):
 class OtpVerify(BaseModel):
     email: EmailStr
     code: str = Field(min_length=6, max_length=6)
+    # claim=False validates the code without touching the caller's session or
+    # burning the code. "Switch account" uses it as a pre-flight check so a typo
+    # can never detach the workspace the person is already signed into.
+    claim: bool = True
 
     @field_validator("code", mode="before")
     @classmethod

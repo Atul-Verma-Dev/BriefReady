@@ -96,15 +96,24 @@ export default function AuthModal({ open, onClose, onLinked, beforeVerify }) {
     setBusy(true);
     setError("");
     try {
-      // Switching accounts swaps the session only once a code is really verified.
-      if (beforeVerify) await beforeVerify(email);
+      // Switching accounts swaps the session only once a code is really verified:
+      // beforeVerify pre-flights the code and leaves the current session alone if
+      // it is wrong.
+      if (beforeVerify) await beforeVerify(email, code);
       const response = await api.verifyOtp(email, code);
       setStep("done");
       onLinked?.(response?.email || email);
     } catch (verifyError) {
-      setError(verifyError.message || "That code did not verify.");
-      setDigits(Array(6).fill(""));
-      inputsRef.current[0]?.focus();
+      // A rejected code is a 400 (429 once attempts run out) on the submitted
+      // digits — not a session/auth failure. Show it inline and keep whatever
+      // session the person is already signed into.
+      if (verifyError?.status === 400) {
+        setError(verifyError.message || "Incorrect code");
+        setDigits(Array(6).fill(""));
+        inputsRef.current[0]?.focus();
+      } else {
+        setError(verifyError.message || "That code did not verify.");
+      }
     } finally {
       setBusy(false);
     }

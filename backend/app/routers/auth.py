@@ -26,10 +26,14 @@ SESSION_EMAILS: dict[str, str] = {}
 
 
 @router.post("/request-otp", response_model=OtpSent)
-async def request_otp(payload: OtpRequest, session_id: str = Depends(get_session_id)) -> OtpSent:
+async def request_otp(
+    payload: OtpRequest,
+    session_id: str = Depends(get_session_id),
+    repo=Depends(get_repository),
+) -> OtpSent:
     email = str(payload.email)
     try:
-        code, channel = await request_code(email)
+        code, channel = await request_code(repo, email)
     except OtpError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
@@ -50,9 +54,19 @@ async def verify_otp(
 ) -> OtpVerified:
     email = str(payload.email)
     try:
-        verify_code(email, payload.code)
+        await verify_code(repo, email, payload.code, consume=payload.claim)
     except OtpError as exc:
+        # A wrong, expired or burnt code is a validation failure on the submitted
+        # value — never an authentication failure of the live session. Keeping
+        # this in the 4xx validation family (400, or 429 once attempts run out)
+        # stops clients from tearing down a perfectly valid signed-in session.
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    if not payload.claim:
+        # Pre-flight only: the code is good, but the caller keeps its session and
+        # the code stays usable for the real claim that follows.
+        logger.info("OTP pre-flight passed for %s (session %s)", email, session_id[:8])
+        return OtpVerified(email=email, claimed_projects=0, total_projects=0)
 
     SESSION_EMAILS[session_id] = email
     await repo.set_session_email(session_id, email)

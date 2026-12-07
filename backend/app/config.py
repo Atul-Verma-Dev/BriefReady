@@ -38,6 +38,7 @@ class Settings:
     brevo_sender_name: str
     otp_dev_mode: bool
     seed_demo: bool
+    run_schema_init: bool
     cors_origins: list[str]
 
 
@@ -65,6 +66,9 @@ def load_settings() -> Settings:
         otp_dev_mode=env_bool("OTP_DEV_MODE", True),
         # Empty workspaces by default: demo briefs are opt-in (POST /api/projects/demo).
         seed_demo=env_bool("SEED_DEMO", False),
+        # On Vercel the schema is applied manually with psql once; running
+        # schema.sql from a read-only function bundle is wasted cold-start time.
+        run_schema_init=env_bool("RUN_SCHEMA_INIT", True),
         cors_origins=env_list(
             "CORS_ORIGINS",
             "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",

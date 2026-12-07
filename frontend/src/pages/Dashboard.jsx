@@ -453,210 +453,215 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div className="mt-4 grid grid-cols-1 items-stretch gap-4 xl:h-[clamp(520px,calc(100dvh-20rem),880px)] xl:grid-cols-12 xl:grid-rows-[minmax(0,1fr)]">
+        <div className="mt-4 grid grid-cols-1 items-stretch gap-4 xl:grid-cols-12">
+          {/* Height anchor contract: the right column is in normal flow and sizes the row;
+              the left column is taken out of flow on xl so its long list can never stretch
+              the row — it fills the row the right column set and scrolls inside. */}
           <div
             id="brief-pipeline"
-            className="flex min-w-0 scroll-mt-24 flex-col xl:col-span-8 xl:min-h-0"
+            className="relative min-w-0 scroll-mt-24 xl:col-span-8 xl:min-h-0"
           >
-            <Spotlight
-              className="glass flex h-full min-h-0 flex-col overflow-hidden rounded-2xl xl:flex-1"
-              contentClassName="flex min-h-0 flex-1 flex-col"
-              glow="139,124,255"
-            >
-              <div className="flex shrink-0 flex-col gap-3 border-b border-white/[0.06] px-4 py-4 sm:flex-row sm:items-center sm:px-5">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-white">Brief pipeline</h2>
-                  <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9px] text-ink-300">
-                    {filteredProjects.length}
-                  </span>
-                </div>
-
-                <div className="no-scrollbar -mx-1 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-white/[0.06] bg-white/[0.02] p-1 sm:ml-auto">
-                  {FILTERS.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setFilter(item.id)}
-                      className={cn(
-                        "relative whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[10.5px] font-medium transition",
-                        filter === item.id
-                          ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.08)]"
-                          : "text-ink-400 hover:text-ink-100"
-                      )}
-                    >
-                      {item.label}
-                      <span className={cn("ml-1.5 font-mono text-[9px]", filter === item.id ? "text-accent-violet" : "text-ink-500")}>
-                        {counts[item.id] ?? 0}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={manualRefresh}
-                  className="icon-btn hidden h-8 w-8 shrink-0 border-transparent bg-transparent sm:inline-flex"
-                  aria-label="Refresh briefs"
-                  title={lastSync ? `Last sync ${timeAgo(lastSync)}` : "Refresh"}
-                >
-                  <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
-                </button>
-              </div>
-
-              <div className="flex min-h-0 flex-1 flex-col p-2.5 sm:p-3">
-                {loading ? (
-                  <PipelineSkeleton />
-                ) : error && projects.length === 0 ? (
-                  <div className="flex flex-col items-center px-6 py-12 text-center">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-accent-rose/20 bg-accent-rose/[0.06] text-accent-rose">
-                      <WifiOff className="h-5 w-5" />
+            <div className="flex h-full min-h-0 flex-col xl:absolute xl:inset-0">
+              <Spotlight
+                className="glass flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl"
+                contentClassName="flex min-h-0 flex-1 flex-col"
+                glow="139,124,255"
+              >
+                <div className="flex shrink-0 flex-col gap-3 border-b border-white/[0.06] px-4 py-4 sm:flex-row sm:items-center sm:px-5">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-white">Brief pipeline</h2>
+                    <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9px] text-ink-300">
+                      {filteredProjects.length}
                     </span>
-                    <h3 className="mt-4 text-[16px] font-semibold text-white">No API, no risk math</h3>
-                    <p className="mt-1.5 max-w-[330px] text-[11.5px] leading-relaxed text-ink-400">
-                      Start the FastAPI server to load this silent session&apos;s briefs.
-                    </p>
-                    <code className="mt-3 rounded-lg border border-white/[0.07] bg-ink-900/80 px-3 py-2 font-mono text-[10px] text-ink-300">
-                      cd backend &amp;&amp; uvicorn app.main:app --reload
-                    </code>
-                    <GlowButton variant="secondary" size="sm" icon={RefreshCw} onClick={manualRefresh} className="mt-4">
-                      Retry connection
-                    </GlowButton>
                   </div>
-                ) : projects.length === 0 && !search ? (
-                  <EmptyStateBriefs
-                    onNewBrief={() => setNewOpen(true)}
-                    onLoadDemo={loadDemo}
-                    loadingDemo={loadingDemo}
-                  />
-                ) : filteredProjects.length === 0 ? (
-                  <div className="flex flex-col items-center px-6 py-12 text-center">
-                    <div className="relative flex h-16 w-16 items-center justify-center">
-                      <span className="absolute inset-0 rounded-full border border-white/[0.06]" />
-                      <span className="absolute inset-2 rounded-full border border-dashed border-accent-violet/25" />
-                      <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent-violet/20 bg-accent-violet/[0.07] text-accent-violet">
-                        <FilePlus className="h-4 w-4" />
+
+                  <div className="no-scrollbar -mx-1 flex items-center gap-0.5 overflow-x-auto rounded-xl border border-white/[0.06] bg-white/[0.02] p-1 sm:ml-auto">
+                    {FILTERS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setFilter(item.id)}
+                        className={cn(
+                          "relative whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[10.5px] font-medium transition",
+                          filter === item.id
+                            ? "bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.08)]"
+                            : "text-ink-400 hover:text-ink-100"
+                        )}
+                      >
+                        {item.label}
+                        <span className={cn("ml-1.5 font-mono text-[9px]", filter === item.id ? "text-accent-violet" : "text-ink-500")}>
+                          {counts[item.id] ?? 0}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={manualRefresh}
+                    className="icon-btn hidden h-8 w-8 shrink-0 border-transparent bg-transparent sm:inline-flex"
+                    aria-label="Refresh briefs"
+                    title={lastSync ? `Last sync ${timeAgo(lastSync)}` : "Refresh"}
+                  >
+                    <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+                  </button>
+                </div>
+
+                <div className="flex min-h-0 flex-1 flex-col p-2.5 sm:p-3">
+                  {loading ? (
+                    <PipelineSkeleton />
+                  ) : error && projects.length === 0 ? (
+                    <div className="flex flex-col items-center px-6 py-12 text-center">
+                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-accent-rose/20 bg-accent-rose/[0.06] text-accent-rose">
+                        <WifiOff className="h-5 w-5" />
                       </span>
-                    </div>
-                    <h3 className="mt-4 text-[16px] font-semibold text-white">
-                      {search ? "Nothing matches that search" : "This lane is clear"}
-                    </h3>
-                    <p className="mt-1.5 max-w-[320px] text-[11.5px] leading-relaxed text-ink-400">
-                      {search
-                        ? "Try the client name, project name, or part of the brief."
-                        : "Paste a dangerous client brief and BriefReady will expose what is missing."}
-                    </p>
-                    {!search && (
-                      <GlowButton size="sm" icon={Plus} onClick={() => setNewOpen(true)} className="mt-4">
-                        Open a brief
+                      <h3 className="mt-4 text-[16px] font-semibold text-white">No API, no risk math</h3>
+                      <p className="mt-1.5 max-w-[330px] text-[11.5px] leading-relaxed text-ink-400">
+                        Start the FastAPI server to load this silent session&apos;s briefs.
+                      </p>
+                      <code className="mt-3 rounded-lg border border-white/[0.07] bg-ink-900/80 px-3 py-2 font-mono text-[10px] text-ink-300">
+                        cd backend &amp;&amp; uvicorn app.main:app --reload
+                      </code>
+                      <GlowButton variant="secondary" size="sm" icon={RefreshCw} onClick={manualRefresh} className="mt-4">
+                        Retry connection
                       </GlowButton>
-                    )}
-                  </div>
-                ) : (
-                  <div className="pipeline-scroll max-h-[420px] space-y-0.5 overflow-y-auto overscroll-contain pr-1 sm:max-h-[min(62vh,520px)] xl:max-h-none xl:min-h-0 xl:flex-1">
-                    {/* Bounded by the grid row above: matches the activity column exactly and scrolls instead of growing. */}
-                    {filteredProjects.map((project, index) => {
-                      const band = healthBand(project.health_score);
-                      const openQuestions =
-                        (project.analysis?.missing?.length || 0) +
-                        (project.analysis?.unclear?.length || 0);
-                      return (
-                        <motion.button
-                          key={project.id}
-                          type="button"
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: Math.min(index * 0.04, 0.24), duration: 0.35 }}
-                          onClick={() => navigate(`/workspace/${project.id}`)}
-                          className={cn(
-                            "table-row-glow group flex w-full items-center gap-3 rounded-2xl border border-transparent px-2.5 py-3 text-left transition duration-200 hover:border-white/[0.07] hover:bg-white/[0.025] sm:px-3",
-                            project.status === "declined" && "opacity-55 hover:opacity-100"
-                          )}
-                        >
-                          <Avatar name={project.client_name || project.title} size="md" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="truncate text-[12.5px] font-medium text-white">{project.title}</p>
-                              <StatusPill
-                                status={project.status}
-                                size="sm"
-                                clientReplied={Boolean(project.client_submitted_at)}
-                              />
+                    </div>
+                  ) : projects.length === 0 && !search ? (
+                    <EmptyStateBriefs
+                      onNewBrief={() => setNewOpen(true)}
+                      onLoadDemo={loadDemo}
+                      loadingDemo={loadingDemo}
+                    />
+                  ) : filteredProjects.length === 0 ? (
+                    <div className="flex flex-col items-center px-6 py-12 text-center">
+                      <div className="relative flex h-16 w-16 items-center justify-center">
+                        <span className="absolute inset-0 rounded-full border border-white/[0.06]" />
+                        <span className="absolute inset-2 rounded-full border border-dashed border-accent-violet/25" />
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent-violet/20 bg-accent-violet/[0.07] text-accent-violet">
+                          <FilePlus className="h-4 w-4" />
+                        </span>
+                      </div>
+                      <h3 className="mt-4 text-[16px] font-semibold text-white">
+                        {search ? "Nothing matches that search" : "This lane is clear"}
+                      </h3>
+                      <p className="mt-1.5 max-w-[320px] text-[11.5px] leading-relaxed text-ink-400">
+                        {search
+                          ? "Try the client name, project name, or part of the brief."
+                          : "Paste a dangerous client brief and BriefReady will expose what is missing."}
+                      </p>
+                      {!search && (
+                        <GlowButton size="sm" icon={Plus} onClick={() => setNewOpen(true)} className="mt-4">
+                          Open a brief
+                        </GlowButton>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="pipeline-scroll min-h-0 max-h-[420px] flex-1 space-y-0.5 overflow-y-auto overscroll-contain pr-1 sm:max-h-[min(62vh,520px)] xl:max-h-none">
+                      {/* Bounded by the row the right column sets: scrolls internally instead of growing. */}
+                      {filteredProjects.map((project, index) => {
+                        const band = healthBand(project.health_score);
+                        const openQuestions =
+                          (project.analysis?.missing?.length || 0) +
+                          (project.analysis?.unclear?.length || 0);
+                        return (
+                          <motion.button
+                            key={project.id}
+                            type="button"
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ delay: Math.min(index * 0.04, 0.24), duration: 0.35 }}
+                            onClick={() => navigate(`/workspace/${project.id}`)}
+                            className={cn(
+                              "table-row-glow group flex w-full items-center gap-3 rounded-2xl border border-transparent px-2.5 py-3 text-left transition duration-200 hover:border-white/[0.07] hover:bg-white/[0.025] sm:px-3",
+                              project.status === "declined" && "opacity-55 hover:opacity-100"
+                            )}
+                          >
+                            <Avatar name={project.client_name || project.title} size="md" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="truncate text-[12.5px] font-medium text-white">{project.title}</p>
+                                <StatusPill
+                                  status={project.status}
+                                  size="sm"
+                                  clientReplied={Boolean(project.client_submitted_at)}
+                                />
+                              </div>
+                              <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 truncate text-[10.5px] text-ink-400">
+                                <span className="truncate">{project.client_name || "Unnamed client"}</span>
+                                <span className="text-ink-600">·</span>
+                                <span>{timeAgo(project.updated_at)}</span>
+                                {project.analysis ? (
+                                  <>
+                                    <span className="text-ink-600">·</span>
+                                    <span className={openQuestions > 0 ? "text-accent-amber/90" : "text-accent-lime/90"}>
+                                      {openQuestions > 0 ? `${openQuestions} open` : "scope clear"}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <span className="text-ink-600">·</span>
+                                    <span>not extracted</span>
+                                  </>
+                                )}
+                              </p>
                             </div>
-                            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 truncate text-[10.5px] text-ink-400">
-                              <span className="truncate">{project.client_name || "Unnamed client"}</span>
-                              <span className="text-ink-600">·</span>
-                              <span>{timeAgo(project.updated_at)}</span>
-                              {project.analysis ? (
-                                <>
-                                  <span className="text-ink-600">·</span>
-                                  <span className={openQuestions > 0 ? "text-accent-amber/90" : "text-accent-lime/90"}>
-                                    {openQuestions > 0 ? `${openQuestions} open` : "scope clear"}
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <span className="text-ink-600">·</span>
-                                  <span>not extracted</span>
-                                </>
-                              )}
-                            </p>
-                          </div>
 
-                          <div className="hidden w-[86px] shrink-0 sm:block">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[8px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-                                Health
-                              </span>
-                              <span className={cn("font-mono text-[10px]", band.text)}>
-                                {typeof project.health_score === "number" ? project.health_score : "—"}
-                              </span>
+                            <div className="hidden w-[86px] shrink-0 sm:block">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[8px] font-semibold uppercase tracking-[0.12em] text-ink-500">
+                                  Health
+                                </span>
+                                <span className={cn("font-mono text-[10px]", band.text)}>
+                                  {typeof project.health_score === "number" ? project.health_score : "—"}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-white/[0.06]">
+                                <div
+                                  className="h-full rounded-full transition-all duration-700"
+                                  style={{
+                                    width: `${typeof project.health_score === "number" ? Math.max(4, project.health_score) : 0}%`,
+                                    background: `linear-gradient(90deg, ${band.from}, ${band.to})`,
+                                  }}
+                                />
+                              </div>
                             </div>
-                            <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-white/[0.06]">
-                              <div
-                                className="h-full rounded-full transition-all duration-700"
-                                style={{
-                                  width: `${typeof project.health_score === "number" ? Math.max(4, project.health_score) : 0}%`,
-                                  background: `linear-gradient(90deg, ${band.from}, ${band.to})`,
-                                }}
-                              />
-                            </div>
-                          </div>
 
-                          <span className="hidden w-[52px] shrink-0 text-right font-mono text-[9.5px] text-ink-500 md:block">
-                            {new Date(project.created_at).toLocaleDateString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                            })}
-                          </span>
+                            <span className="hidden w-[52px] shrink-0 text-right font-mono text-[9.5px] text-ink-500 md:block">
+                              {new Date(project.created_at).toLocaleDateString(undefined, {
+                                month: "short",
+                                day: "numeric",
+                              })}
+                            </span>
 
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-ink-500 transition group-hover:border-accent-violet/20 group-hover:bg-accent-violet/[0.08] group-hover:text-accent-violet">
-                            <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-                          </span>
-                        </motion.button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-ink-500 transition group-hover:border-accent-violet/20 group-hover:bg-accent-violet/[0.08] group-hover:text-accent-violet">
+                              <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                            </span>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
 
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.055] px-5 py-3">
-                <p className="text-[10px] text-ink-500">
-                  Open a brief to edit the living notebook and regenerate risk.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setNewOpen(true)}
-                  className="inline-flex items-center gap-1 text-[10.5px] font-medium text-accent-violet transition hover:text-white"
-                >
-                  <Plus className="h-3 w-3" />
-                  Add scope
-                </button>
-              </div>
-            </Spotlight>
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.055] px-5 py-3">
+                  <p className="text-[10px] text-ink-500">
+                    Open a brief to edit the living notebook and regenerate risk.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setNewOpen(true)}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-accent-violet transition hover:text-white"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add scope
+                  </button>
+                </div>
+              </Spotlight>
+            </div>
           </div>
 
-          <div className="flex min-h-0 flex-col gap-4 xl:col-span-4 xl:h-full">
-            <Spotlight className="aurora-card noise relative rounded-2xl border border-white/[0.08] p-5" clip={false}>
+          <div className="flex flex-col gap-4 xl:col-span-4">
+            <Spotlight className="aurora-card noise relative shrink-0 rounded-2xl border border-white/[0.08] p-5" clip={false}>
               <div className="flex items-center justify-between">
                 <div>
                   <p className="label-caps">Portfolio clarity</p>
@@ -719,8 +724,8 @@ export default function Dashboard() {
             </Spotlight>
 
             <Spotlight
-              className="glass min-h-0 rounded-2xl p-5 xl:flex xl:flex-1 xl:flex-col"
-              contentClassName="xl:flex xl:min-h-0 xl:flex-1 xl:flex-col"
+              className="glass flex flex-col rounded-2xl p-5"
+              contentClassName="flex flex-col"
               glow="79,227,232"
             >
               <div className="flex shrink-0 items-center justify-between">
@@ -731,13 +736,13 @@ export default function Dashboard() {
                 <Clock3 className="h-4 w-4 text-ink-500" />
               </div>
 
-              <div className="pipeline-scroll mt-4 space-y-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1">
+              <div className="mt-4 flex flex-col justify-start gap-1">
                 {activity.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-white/[0.08] px-3 py-5 text-center text-[11px] text-ink-400">
                     Activity appears here as your pipeline moves.
                   </p>
                 ) : (
-                  activity.map((event) => {
+                  activity.slice(0, 4).map((event) => {
                     const Icon = event.icon;
                     return (
                       <div key={event.id} className="flex items-start gap-2.5 rounded-xl px-1 py-2 transition hover:bg-white/[0.02]">
