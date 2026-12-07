@@ -158,7 +158,7 @@ async def submit_answers(
             "health_score": view["health_score"],
             "client_submitted_at": submitted_at,
             "status": "pending_client",
-            "brief_text": (merged_brief or record.get("brief_text") or "")[:30000],
+            "brief_text": (merged_brief or record.get("brief_text") or "")[:500000],
         },
     )
     if updated is None:

@@ -17,6 +17,11 @@ from .telemetry import record_analysis_event
 logger = logging.getLogger(__name__)
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+# Fail-fast budget for the Groq request. Without this the request inherited a
+# 60s/30s read timeout, so a stalled network left the user on a spinner for
+# ~30s before the Gemini fallback was even attempted.
+GROQ_TIMEOUT_SECONDS = 5.0
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 SYSTEM_PROMPT = """You are a strict data extraction engine. Output ONLY valid JSON matching the schema. No markdown formatting, no prose.
@@ -68,6 +73,26 @@ Rules:
 - If the brief is extremely vague, say so; do not fill gaps with assumptions.
 - Judge only the brief supplied in this request. Never carry over findings from an earlier version of it.
 """
+
+# ── Token router: Groq's free tier is 8,000 TPM, and TPM bills prompt + completion.
+# Math at 1 token ≈ 4 characters, measured from the strings `_groq_extract` sends:
+#   SYSTEM_PROMPT .......... 5,930 chars ≈ 1,483 tokens
+#   static user wrapper ....    33 chars ≈     9 tokens  ('CLIENT BRIEF (verbatim):\n"""\n…\n"""')
+#   input overhead ......... 5,963 chars ≈ 1,491 tokens
+#   completion reserve .....             1,900 tokens  (max_tokens in _post_groq)
+#   brief budget = 8,000 − 1,491 − 1,900 = 4,609 tokens → 18,436 chars, floored to 18,000.
+GROQ_TPM_LIMIT_TOKENS = 8000
+GROQ_COMPLETION_RESERVE_TOKENS = 1900
+_CHARS_PER_TOKEN = 4
+_GROQ_STATIC_INPUT_CHARS = len(SYSTEM_PROMPT) + 33
+GROQ_BRIEF_TOKEN_BUDGET = (
+    GROQ_TPM_LIMIT_TOKENS
+    - GROQ_COMPLETION_RESERVE_TOKENS
+    - -(-_GROQ_STATIC_INPUT_CHARS // _CHARS_PER_TOKEN)  # ceil(chars / 4)
+)
+# 4,609 × 4 = 18,436 chars → floored to 18,000 for a ~109-token safety margin.
+SAFE_CHARACTER_THRESHOLD = GROQ_BRIEF_TOKEN_BUDGET * _CHARS_PER_TOKEN // 1000 * 1000
+
 _RISK_RULES: list[tuple[str, str]] = [
     (r"\bunlimited revisions?\b|\buntil (?:we'?re|you'?re|i'?m) (?:happy|satisfied)\b", "Unbounded revision clause"),
     (r"\b(exposure|equity|revenue share|royalt(?:y|ies))\b", "Exposure or deferred compensation instead of cash"),
@@ -250,7 +275,7 @@ async def _groq_extract(
     last_model: str | None = None
     validation_failures = 0
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=15.0)) as client:
+    async with httpx.AsyncClient(timeout=GROQ_TIMEOUT_SECONDS) as client:
         for model in _model_candidates():
             last_model = model
             messages = list(base_messages)
@@ -261,6 +286,13 @@ async def _groq_extract(
                     last_error = exc
                     logger.info("Groq model unavailable, trying next: %s", exc)
                     break
+                except httpx.TimeoutException as exc:
+                    # Do not spend a second GROQ_TIMEOUT_SECONDS on the next model
+                    # candidate: a timeout means the network path is stalled, so
+                    # abort the Groq pipeline and let Gemini take over at once.
+                    raise RuntimeError(
+                        f"Groq timed out after {GROQ_TIMEOUT_SECONDS:g}s ({model})."
+                    ) from exc
                 except Exception as exc:  # noqa: BLE001 - fall through to the next candidate
                     last_error = exc
                     logger.warning("Groq request failed (%s): %s", model, exc)
@@ -826,7 +858,20 @@ async def analyze_brief(
     words = brief_words or len(clean.split())
     started = time.perf_counter()
 
-    if settings.groq_api_key:
+    # Groq limit 8,000 tokens − 1,491-token system/static overhead − 1,900-token
+    # completion reserve = 4,609 safe tokens ≈ 18,000 characters (see the router
+    # constants above). Above that, the request would burn the whole minute budget
+    # and return 429, so skip Groq and send the brief straight to Gemini.
+    # Silent capacity routing: no error, no user-facing message.
+    routed_past_groq = len(clean) > SAFE_CHARACTER_THRESHOLD
+    if routed_past_groq:
+        logger.info(
+            "Brief is %s chars (> %s); routing past Groq to Gemini",
+            len(clean),
+            SAFE_CHARACTER_THRESHOLD,
+        )
+
+    if settings.groq_api_key and not routed_past_groq:
         try:
             extraction, model, failures, repaired = await _groq_extract(clean)
             latency_ms = int((time.perf_counter() - started) * 1000)
@@ -868,7 +913,12 @@ async def analyze_brief(
             extraction, model, failures = await _gemini_extract(clean)
             latency_ms = int((time.perf_counter() - started) * 1000)
             logger.warning(
-                "Groq failed; Gemini fallback succeeded with %s in %sms", model, latency_ms
+                "%s; Gemini succeeded with %s in %sms",
+                "Over the Groq TPM budget, routed to Gemini"
+                if routed_past_groq
+                else "Groq failed",
+                model,
+                latency_ms,
             )
             await record_analysis_event(
                 repo,
@@ -899,7 +949,7 @@ async def analyze_brief(
                 brief_words=words,
             )
         except Exception as exc:  # noqa: BLE001 - the deterministic model is the last resort
-            logger.warning("Gemini fallback unavailable, using local risk model: %s", exc)
+            logger.warning("Gemini fallback unavailable, using the deterministic rules engine: %s", exc)
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     await record_analysis_event(

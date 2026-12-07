@@ -11,7 +11,7 @@ Severity = Literal["critical", "high", "medium", "low"]
 class ProjectCreate(BaseModel):
     title: str = Field(min_length=1, max_length=140)
     client_name: str = Field(default="", max_length=120)
-    brief_text: str = Field(default="", max_length=30000)
+    brief_text: str = Field(default="", max_length=500000)
 
     @field_validator("title", "client_name", "brief_text", mode="before")
     @classmethod
@@ -22,7 +22,7 @@ class ProjectCreate(BaseModel):
 class ProjectUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=140)
     client_name: str | None = Field(default=None, max_length=120)
-    brief_text: str | None = Field(default=None, max_length=30000)
+    brief_text: str | None = Field(default=None, max_length=500000)
     status: ProjectStatus | None = None
 
     @field_validator("title", "client_name", "brief_text", mode="before")
@@ -32,7 +32,9 @@ class ProjectUpdate(BaseModel):
 
 
 class AnalyzeRequest(BaseModel):
-    text: str | None = Field(default=None, max_length=30000)
+    # The schema only guards against absurd payloads; engine selection is the
+    # router's job (see analyze_brief), so a long brief is no longer rejected here.
+    text: str | None = Field(default=None, max_length=500000)
 
     @field_validator("text", mode="before")
     @classmethod

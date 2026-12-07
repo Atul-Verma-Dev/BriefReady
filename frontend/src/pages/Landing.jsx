@@ -148,7 +148,7 @@ const FAQ = [
   },
   {
     q: "Is my brief sent to an AI provider?",
-    a: "When a Groq API key is configured, yes — the brief is sent to Groq for structured extraction and validated with Pydantic. Without a key, a deterministic local risk model runs instead, so the workflow never dead-ends.",
+    a: "When a Groq API key is configured, yes — the brief is sent to Groq for structured extraction and validated with Pydantic. Without a key, a deterministic rules engine runs instead, so the workflow never dead-ends.",
   },
   {
     q: "Does BriefReady replace a contract?",

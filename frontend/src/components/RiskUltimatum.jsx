@@ -199,21 +199,18 @@ export default function RiskUltimatum({
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>
-              <div className="mt-2 flex gap-2">
+              {/* Acceptance lives only in the "Your call" bar below, so the
+                  portal widget cannot sign the scope a second time. */}
+              <div className="mt-2">
                 <a
                   href={magicUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className={buttonStyles("secondary", "sm", "flex-1")}
+                  className={buttonStyles("secondary", "sm", "w-full")}
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   Preview as client
                 </a>
-                {ready && (
-                  <GlowButton variant="outline" size="sm" onClick={onAccept} loading={accepting}>
-                    Mark signed
-                  </GlowButton>
-                )}
               </div>
               {isLocalOrigin() ? (
                 <p className="mt-2 flex items-start gap-1.5 text-[9.5px] leading-relaxed text-accent-amber/85">

@@ -20,6 +20,10 @@ import GlowButton from "../components/ui/GlowButton";
 import { api } from "../lib/api";
 import { cn, formatDayKey, timeAgo } from "../lib/utils";
 
+// Only engines this product actually ships may reach the ledger, so stale or
+// hand-written telemetry rows can never render as an inference model.
+const ALLOWED_ENGINES = new Set(["openai/gpt-oss-20b", "gemini-3.5-flash-lite"]);
+
 function ms(value) {
   if (value === null || value === undefined) return "—";
   return `${Math.round(value)} ms`;
@@ -97,9 +101,13 @@ export default function SystemStatus() {
   }, [load]);
 
   const ledger = useMemo(() => {
-    const pipelines = data?.pipelines || [];
+    const pipelines = (data?.pipelines || []).filter((row) =>
+      ALLOWED_ENGINES.has(row.model)
+    );
     const known = new Set(pipelines.map((row) => row.model));
-    const extras = (data?.models || []).filter((row) => !known.has(row.model));
+    const extras = (data?.models || []).filter(
+      (row) => ALLOWED_ENGINES.has(row.model) && !known.has(row.model)
+    );
     return { pipelines, extras };
   }, [data]);
   const ledgerEmpty =
@@ -381,7 +389,7 @@ export default function SystemStatus() {
             <p className="mt-1 text-[10.5px] leading-relaxed text-ink-400">
               Every model response is validated with Pydantic before it reaches a workspace. A
               response that breaks the schema is logged here and replaced by the deterministic
-              local risk model, so the UI never receives markdown or partial JSON.
+              deterministic rules engine, so the UI never receives markdown or partial JSON.
             </p>
           </div>
           <Link

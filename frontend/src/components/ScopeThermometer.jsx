@@ -27,9 +27,18 @@ function engineMeta(analysis) {
       className: "border-accent-violet/20 bg-accent-violet/[0.07] text-accent-violet",
     };
   }
+  if (analysis.engine === "heuristic") {
+    // Deterministic rules engine, not a model: show the id the backend actually
+    // reported instead of fabricating a model name for it.
+    return {
+      label: model || "rules",
+      className: "border-accent-cyan/20 bg-accent-cyan/[0.06] text-accent-cyan",
+    };
+  }
+  // The backend reported no engine: render the failure, never guess a model.
   return {
-    label: "Local risk model",
-    className: "border-accent-cyan/20 bg-accent-cyan/[0.06] text-accent-cyan",
+    label: "Extraction failed",
+    className: "border-accent-rose/25 bg-accent-rose/[0.07] text-accent-rose",
   };
 }
 
