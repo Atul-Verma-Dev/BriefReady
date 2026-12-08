@@ -65,7 +65,7 @@ const STEPS = [
     icon: Sparkles,
     title: "Price the missing scope",
     copy:
-      "Groq extracts confirmed facts, unclear asks and missing variables into a strict Pydantic schema. Every item is validated and repriced before it reaches the UI.",
+      "A high-availability dual-engine router (Groq + Gemini) dynamically extracts confirmed facts, unclear asks, and missing variables into a strict Pydantic schema. Every item is validated and repriced before it reaches the UI.",
   },
   {
     n: "03",
@@ -792,8 +792,8 @@ export default function Landing() {
               It doesn&apos;t summarize your brief. It interrogates it.
             </h2>
             <p className="mt-3 max-w-[540px] text-[12.5px] leading-relaxed text-ink-300 sm:text-[13px]">
-              A scope is only safe when the expensive ambiguities are named. BriefReady checks the
-              five variables that decide whether a project is profitable.
+              A scope is only safe when the expensive ambiguities are named. BriefReady dynamically
+              extracts every critical variable that decides whether a project is profitable.
             </p>
 
             <div className="mt-6 space-y-2">
