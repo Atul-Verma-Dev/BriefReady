@@ -12,6 +12,7 @@ from ..deps import get_repository, get_session_id
 from ..memory import sync_brief_memory
 from ..models import AnalyzeRequest, ProjectCreate, ProjectList, ProjectOut, ProjectUpdate
 from ..seed import build_demo_projects
+from ..sow_generator import blocking_variables
 
 router = APIRouter()
 
@@ -131,7 +132,7 @@ async def update_project(
                 status_code=409,
                 detail="Resolve the missing scope variables before accepting.",
             )
-        if view["health_score"] < 68:
+        if view["health_score"] < 65:
             raise HTTPException(
                 status_code=409,
                 detail="Scope health is too low to accept. Clarify the open questions first.",
@@ -319,17 +320,26 @@ async def accept_project(
 
     # force=true is the explicit "absorb the risk" path behind the workspace warning
     # modal, where the freelancer has already been told what is unpriced. The default
-    # path keeps the gates, so nothing can bypass them silently.
+    # path keeps the gates, so nothing can bypass them silently. A forced request is
+    # never rejected: BriefReady warns, it does not lock the freelancer out.
     if not force:
-        if view["missing"]:
+        blocking = blocking_variables(record)
+        if blocking:
             raise HTTPException(
                 status_code=409,
-                detail=f"{len(view['missing'])} missing scope variable(s) must be resolved first.",
-            )
-        if view["health_score"] < 68:
-            raise HTTPException(
-                status_code=409,
-                detail="Scope health must be at least 68 before the scope can be accepted.",
+                detail={
+                    "message": (
+                        f"{len(blocking)} blocking reason(s) remain. Confirm the override "
+                        "to accept this scope anyway."
+                    ),
+                    "code": "scope_gate",
+                    "health_score": view.get("health_score"),
+                    "blocking": blocking,
+                    "force_hint": (
+                        "Sending force=true records the override and accepts the scope "
+                        "with every open variable left unpriced."
+                    ),
+                },
             )
 
     # Record the override so historical risk memory can label the outcome

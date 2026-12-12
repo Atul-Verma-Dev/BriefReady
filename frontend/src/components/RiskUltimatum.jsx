@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
+  Archive,
   ArrowUpRight,
   Check,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Link2,
   Loader2,
   LockKeyhole,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -31,6 +33,8 @@ export default function RiskUltimatum({
   onCopy,
   onAccept,
   onDecline,
+  onReopen,
+  reopening = false,
 }) {
   const missing = analysis?.missing || [];
   const unclear = analysis?.unclear || [];
@@ -38,13 +42,25 @@ export default function RiskUltimatum({
   const score = typeof analysis?.health_score === "number" ? analysis.health_score : null;
   const band = healthBand(score);
   const accepted = project?.status === "accepted";
-  const ready = Boolean(analysis) && missing.length === 0 && (score ?? 0) >= 68;
+  const declined = project?.status === "declined";
+  // The 65 line is the same on both sides: green when nothing blocks, amber
+  // (override path) otherwise. A critical pillar keeps it closed at any score.
+  const openCritical = Boolean(analysis?.open_critical);
+  const ready =
+    Boolean(analysis) && missing.length === 0 && !openCritical && (score ?? 0) >= 65;
   const answered = analysis?.newly_confirmed?.length || 0;
-  // The two decision buttons are keyed on missing scope only: any unpriced
-  // variable is a commercial risk, whatever the health score says.
-  const risky = missing.length > 0;
+  const risky = !ready;
+  const verdict = analysis?.verdict_live || analysis?.verdict;
 
-  const tone = accepted || ready
+  const tone = declined
+    ? {
+        shell: "border-white/[0.09] bg-[linear-gradient(158deg,rgba(255,255,255,0.03),rgba(9,12,20,0.92)_60%)]",
+        glow: "rgba(255,255,255,.08)",
+        icon: "border-white/[0.12] bg-white/[0.05] text-ink-300",
+        badge: "border-white/[0.1] bg-white/[0.04] text-ink-300",
+        dot: "bg-ink-400",
+      }
+    : accepted || ready
     ? {
         shell: "border-accent-lime/20 bg-[linear-gradient(158deg,rgba(198,246,166,0.085),rgba(9,12,20,0.9)_58%)]",
         glow: "rgba(198,246,166,.18)",
@@ -78,13 +94,15 @@ export default function RiskUltimatum({
 
   const headline = accepted
     ? "Scope accepted. You're protected."
-    : !analysis
-      ? "Price the risk before you reply."
-      : ready
-        ? "This scope can be signed."
-                  : missing.length > 0
-          ? `${missing.length} unpriced ${missing.length === 1 ? "variable" : "variables"} still open.`
-          : "The brief is still too vague.";
+    : declined
+      ? "Brief declined. Reopen it to keep working."
+      : !analysis
+        ? "Price the risk before you reply."
+        : ready
+          ? "This scope can be signed."
+          : missing.length > 0
+            ? `${missing.length} unpriced ${missing.length === 1 ? "variable" : "variables"} still open.`
+            : `${unclear.length} open ${unclear.length === 1 ? "question" : "questions"} still unpriced.`;
 
   return (
     <section
@@ -118,7 +136,13 @@ export default function RiskUltimatum({
             )}
           >
             <span className={cn("h-1.5 w-1.5 rounded-full", tone.dot, !accepted && !ready && "animate-pulse")} />
-            {accepted || ready ? "Sign-off clear" : analysis ? "Unpriced risk" : "Unpriced"}
+            {declined
+              ? "Declined"
+              : accepted || ready
+                ? "Sign-off clear"
+                : analysis
+                  ? "Unpriced risk"
+                  : "Unpriced"}
           </span>
         </div>
 
@@ -126,9 +150,9 @@ export default function RiskUltimatum({
           {headline}
         </h3>
 
-        {analysis?.verdict ? (
+        {verdict ? (
           <p className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-ink-300">
-            &ldquo;{analysis.verdict}&rdquo;
+            &ldquo;{verdict}&rdquo;
           </p>
         ) : (
           <p className="mt-2 text-[11px] leading-relaxed text-ink-300">
@@ -150,7 +174,7 @@ export default function RiskUltimatum({
           </motion.div>
         )}
 
-        {risks.length > 0 && !accepted && (
+        {risks.length > 0 && !accepted && !declined && (
           <div className="mt-3.5 space-y-1.5">
             {risks.slice(0, 3).map((risk) => (
               <div key={risk} className="flex items-start gap-2">
@@ -166,12 +190,42 @@ export default function RiskUltimatum({
 
         <div className="mt-4">
           {accepted ? (
-            <div className="flex items-center gap-2 rounded-xl border border-accent-lime/20 bg-accent-lime/[0.06] px-3 py-2.5">
-              <LockKeyhole className="h-3.5 w-3.5 shrink-0 text-accent-lime" />
-              <p className="text-[10.5px] leading-relaxed text-accent-lime/90">
-                Scope locked{project?.client_submitted_at ? " after client clarification" : ""}. This
-                brief is now protected against scope creep.
-              </p>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 rounded-xl border border-accent-lime/20 bg-accent-lime/[0.06] px-3 py-2.5">
+                <LockKeyhole className="h-3.5 w-3.5 shrink-0 text-accent-lime" />
+                <p className="text-[10.5px] leading-relaxed text-accent-lime/90">
+                  Scope locked{project?.client_submitted_at ? " after client clarification" : ""}. This
+                  brief is now protected against scope creep.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onReopen}
+                disabled={reopening}
+                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] text-[10.5px] font-medium text-ink-300 transition hover:border-white/[0.16] hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {reopening ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                Reopen brief
+              </button>
+            </div>
+          ) : declined ? (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 py-2.5">
+                <Archive className="h-3.5 w-3.5 shrink-0 text-ink-300" />
+                <p className="text-[10.5px] leading-relaxed text-ink-300">
+                  Brief declined and archived. Nothing was deleted — reopen it to review the
+                  scope again.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onReopen}
+                disabled={reopening}
+                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-accent-violet/25 bg-accent-violet/[0.08] text-[10.5px] font-medium text-accent-violet transition hover:bg-accent-violet/[0.14] hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {reopening ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                Reopen brief
+              </button>
             </div>
           ) : magicUrl ? (
             <div>
@@ -257,7 +311,7 @@ export default function RiskUltimatum({
           )}
         </div>
 
-        {!accepted && analysis && (
+        {!accepted && !declined && analysis && (
           <div className="mt-4 border-t border-white/[0.055] pt-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="label-caps">Your call</span>
@@ -311,15 +365,15 @@ export default function RiskUltimatum({
 
             <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-[9.5px] leading-relaxed text-ink-500">
               {risky
-                ? `Accepting absorbs ${missing.length} unpriced ${
-                    missing.length === 1 ? "variable" : "variables"
+                ? `Accepting absorbs ${missing.length + unclear.length} unpriced ${
+                    missing.length + unclear.length === 1 ? "variable" : "variables"
                   } as your risk.`
                 : "Nothing unpriced — accepting is instant, no confirmation."}
             </p>
           </div>
         )}
 
-        {!accepted && (unclear.length > 0 || missing.length > 0) && (
+        {!accepted && !declined && (unclear.length > 0 || missing.length > 0) && (
           <div className="mt-3 flex items-center justify-between border-t border-white/[0.055] pt-2.5">
             <p className="text-[9px] text-ink-500">
               Open: {missing.length} missing · {unclear.length} unclear

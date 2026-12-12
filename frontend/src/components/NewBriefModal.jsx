@@ -6,7 +6,7 @@ import GlowButton from "./ui/GlowButton";
 import { TextAreaField, TextField } from "./ui/Field";
 import { api } from "../lib/api";
 import { cn } from "../lib/utils";
-import { SAMPLE_BRIEF, SAMPLE_META } from "../lib/sampleBrief";
+import { readSeenSampleIds, rememberSampleId } from "../lib/sampleBrief";
 import { useToast } from "./Toast";
 
 export default function NewBriefModal({ open, onClose }) {
@@ -67,18 +67,21 @@ export default function NewBriefModal({ open, onClose }) {
     if (loadingSample) return;
     setLoadingSample(true);
     setError("");
+    // Every seen id (this session and older ones) is excluded, plus the sample
+    // now in the form. Nothing is filled before the server answers.
+    const excludeIds = readSeenSampleIds();
+    if (sampleIdRef.current && !excludeIds.includes(sampleIdRef.current)) {
+      excludeIds.push(sampleIdRef.current);
+    }
     try {
-      const sample = await api.getSampleBrief(sampleIdRef.current || undefined);
+      const sample = await api.getSampleBrief(excludeIds);
       sampleIdRef.current = sample.id;
+      rememberSampleId(sample.id, sample.total_samples || sample.total);
       setTitle(sample.title);
       setClientName(sample.client_name);
       setBrief(sample.brief_text);
-    } catch {
-      // Offline fallback: the bundled brief still opens a usable workspace.
-      sampleIdRef.current = "local-fallback";
-      setTitle(SAMPLE_META.title);
-      setClientName(SAMPLE_META.client_name);
-      setBrief(SAMPLE_BRIEF);
+    } catch (requestError) {
+      setError(requestError?.message || "Could not load a sample brief. Try again.");
     } finally {
       setLoadingSample(false);
     }

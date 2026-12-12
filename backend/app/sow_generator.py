@@ -70,11 +70,11 @@ def blocking_variables(record: dict[str, Any]) -> list[dict[str, Any]]:
         for item in view.get("missing", [])
     ]
     score = view.get("health_score")
-    if isinstance(score, int) and score < 68:
+    if isinstance(score, int) and score < 65:
         blocking.append(
             {
                 "id": "score",
-                "label": "Scope Health below 68",
+                "label": "Scope Health below 65",
                 "question": "Resolve the open scope variables before signing.",
                 "severity": "high",
                 "kind": "score",

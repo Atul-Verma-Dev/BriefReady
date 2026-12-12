@@ -556,7 +556,7 @@ export default function Dashboard() {
                       )}
                     </div>
                   ) : (
-                    <div className="pipeline-scroll min-h-0 max-h-[420px] flex-1 space-y-0.5 overflow-y-auto overscroll-contain pr-1 sm:max-h-[min(62vh,520px)] xl:max-h-none">
+                    <div className="pipeline-scroll min-h-0 max-h-[420px] flex-1 space-y-0.5 overflow-y-auto overscroll-y-auto pr-1 sm:max-h-[min(62vh,520px)] xl:max-h-none">
                       {/* Bounded by the row the right column sets: scrolls internally instead of growing. */}
                       {filteredProjects.map((project, index) => {
                         const band = healthBand(project.health_score);

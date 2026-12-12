@@ -1,55 +1,144 @@
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
+
+SEVERITY_PENALTIES = {"critical": 15, "high": 8, "medium": 4, "low": 2}
+
+# Words that carry no meaning when comparing a warning to a variable label.
+_FLAG_STOPWORDS = {
+    "with",
+    "without",
+    "from",
+    "that",
+    "this",
+    "than",
+    "into",
+    "have",
+    "has",
+    "there",
+    "their",
+    "brief",
+    "client",
+    "fixed",
+    "still",
+    "confirmed",
+    "date",
+    "time",
+    "cost",
+    "amount",
+    "total",
+    "range",
+    "figure",
+    "plan",
+}
 
 
 def utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _severity(item: dict[str, Any] | None, default: str = "medium") -> str:
+    return str((item or {}).get("severity") or default).lower()
+
+
+def _words(text: str) -> set[str]:
+    return {
+        word
+        for word in re.findall(r"[a-z0-9]+", str(text or "").lower())
+        if len(word) >= 4 and word not in _FLAG_STOPWORDS
+    }
+
+
+def is_open_critical(missing: list[dict[str, Any]], unclear: list[dict[str, Any]]) -> bool:
+    """True while a contractual pillar is still missing or ambiguous."""
+    return any(
+        _severity(item) == "critical" for item in (missing or []) + (unclear or [])
+    )
+
+
 def compute_health(
     missing: list[dict[str, Any]] | None = None,
     unclear: list[dict[str, Any]] | None = None,
     risk_flags: list[str] | None = None,
+    concessions: list[dict[str, Any]] | None = None,
 ) -> int:
     """A transparent, risk-weighted health score. Higher is safer to sign.
 
-    Deductions are weighted by impact tier and state, and a single missing
-    critical commercial element caps the score below the signable band.
+    Only live state is deducted: variables that are still open, plus scope
+    concessions that are still unresolved. Pass-1 warning text never holds the
+    score down once the client has closed the variable it described, so a fully
+    resolved brief climbs back to 100/100.
     """
     missing = missing or []
     unclear = unclear or []
-    risk_flags = risk_flags or []
+    concessions = concessions or []
+    # `risk_flags` stays in the signature for the extraction pipeline. It no
+    # longer deducts: a warning is a label, not an unpriced variable, and a
+    # stale one must never cap a signed-off brief.
+    del risk_flags
 
     score = 100
-    penalties = {"critical": 15, "high": 8, "medium": 4, "low": 2}
 
     # 1. Deduct for missing variables
     for item in missing:
-        sev = str((item or {}).get("severity", "medium")).lower()
-        score -= penalties.get(sev, 8)
+        score -= SEVERITY_PENALTIES.get(_severity(item), 8)
 
     # 2. Deduct for unclear variables (half the penalty of missing)
     for item in unclear:
-        sev = str((item or {}).get("severity", "medium")).lower()
-        score -= max(1, penalties.get(sev, 8) // 2)
+        score -= max(1, SEVERITY_PENALTIES.get(_severity(item), 8) // 2)
 
-    # 3. Deduct for overarching risk flags
-    score -= len(risk_flags) * 5
+    # 3. Deduct for scope concessions the client never withdrew
+    for item in concessions:
+        score -= max(1, SEVERITY_PENALTIES.get(_severity(item), 8) // 2)
 
     # 4. BUSINESS LOGIC: The Risk Ceiling
-    # If a critical commercial element is completely missing, the brief is inherently risky.
-    # It cannot score in the "safe" zone, regardless of how well-written the rest of it is.
-    has_critical_missing = any(
-        str((item or {}).get("severity", "")).lower() == "critical" for item in missing
-    )
-    if has_critical_missing and score > 65:
-        score = 65
+    # While a critical commercial pillar is open the brief is inherently risky:
+    # it must stay strictly below the 65 signable line. Lift the cap the moment
+    # zero critical variables remain open, so 100/100 is reachable.
+    if is_open_critical(missing, unclear) and score > 64:
+        score = 64
 
     # Floor of 10, Ceiling of 100
     return max(10, min(100, int(score)))
+
+
+def _is_stale_flag(flag: str, resolved_labels: list[str]) -> bool:
+    """A warning is stale when it names a variable the client has resolved."""
+    flag_words = _words(flag)
+    if not flag_words:
+        return False
+    return any(flag_words & _words(label) for label in resolved_labels)
+
+
+def _live_verdict(
+    base_verdict: str,
+    missing: list[dict[str, Any]],
+    unclear: list[dict[str, Any]],
+    concessions: list[dict[str, Any]],
+) -> str:
+    """Recompute the signability verdict from live state, not from pass 1."""
+    open_count = len(missing) + len(unclear)
+    if open_count == 0 and not concessions:
+        return (
+            "Signable. Every commercial variable is confirmed in writing, so nothing "
+            "is left unpriced."
+        )
+    if open_count == 0:
+        return (
+            f"Nearly signable. {len(concessions)} unresolved scope "
+            f"{'concession' if len(concessions) == 1 else 'concessions'} still "
+            "need a written answer."
+        )
+    if not is_open_critical(missing, unclear):
+        return (
+            f"Nearly signable. {open_count} open "
+            f"{'variable' if open_count == 1 else 'variables'} remain; confirm "
+            f"{'it' if open_count == 1 else 'them'} to lock the scope."
+        )
+    return base_verdict
 
 
 def _answer_map(record: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -154,7 +243,6 @@ def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
             else:
                 target.append(deepcopy(item))
 
-    risk_flags = list(base.get("risk_flags") or [])
     # Scope concessions flagged during negotiation are permanent: the client
     # added scope or contradicted a locked constraint. They stay in the score
     # until the freelancer re-analyzes the brief.
@@ -162,6 +250,16 @@ def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
         deepcopy(item)
         for item in (state.get("concessions") or [])
         if isinstance(item, dict) and str(item.get("label") or "").strip()
+    ]
+    # A pass-1 warning that names a now-answered variable is stale. Drop it so
+    # the warnings list and the Risk Ultimatum never repeat a closed issue.
+    resolved_labels = [
+        str(item.get("label") or "") for item in confirmed if item.get("source") == "client"
+    ]
+    risk_flags = [
+        str(flag)
+        for flag in (base.get("risk_flags") or [])
+        if str(flag).strip() and not _is_stale_flag(str(flag), resolved_labels)
     ]
     seen_flags = {str(flag).lower() for flag in risk_flags}
     for concession in concessions:
@@ -211,7 +309,12 @@ def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
         # cache hit apart from a draft that has been edited since.
         "analyzed_text": state.get("analyzed_text"),
         "analyzed_at": base.get("analyzed_at"),
-        "health_score": compute_health(missing, unclear, risk_flags),
+        "health_score": compute_health(missing, unclear, None, concessions),
+        "verdict_live": _live_verdict(
+            str(base.get("verdict") or ""), missing, unclear, concessions
+        ),
+        "signable": not missing and not unclear and not concessions,
+        "open_critical": is_open_critical(missing, unclear),
         "question_count": question_count,
         "answered_count": sum(1 for key in answers if key not in demoted),
         "newly_confirmed": newly_confirmed,

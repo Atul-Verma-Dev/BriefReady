@@ -89,10 +89,42 @@ SAMPLES: list[dict[str, str]] = [
 _INDEX = {sample["id"]: sample for sample in SAMPLES}
 
 
-def pick_sample(exclude_id: str | None) -> dict[str, Any]:
-    """Return a random sample that is never the excluded id."""
-    excluded = (exclude_id or "").strip()
-    pool = [sample for sample in SAMPLES if sample["id"] != excluded] or SAMPLES
+def _exclusion_list(exclude_ids: str | None, exclude_id: str | None) -> list[str]:
+    """Merge both exclusion inputs into an ordered, de-duplicated list.
+
+    The last entry is the most recently seen sample, which the cycle reset
+    uses to rule out an immediate repeat.
+    """
+    ordered: list[str] = []
+    for raw in (exclude_ids or "").split(","):
+        value = raw.strip()
+        if value and value not in ordered:
+            ordered.append(value)
+    single = (exclude_id or "").strip()
+    if single and single not in ordered:
+        ordered.append(single)
+    return ordered
+
+
+def pick_sample(
+    exclude_id: str | None = None,
+    exclude_ids: str | None = None,
+) -> dict[str, Any]:
+    """Return a random sample that is not in the exclusion set.
+
+    With no exclusions the pick is fully random, so the first click is never
+    pinned to one sample. When every sample is excluded the cycle resets to
+    every sample except the most recently excluded one, so the brief the user
+    just saw can never come back immediately.
+    """
+    excluded = _exclusion_list(exclude_ids, exclude_id)
+    excluded_set = set(excluded)
+    pool = [sample for sample in SAMPLES if sample["id"] not in excluded_set]
+    if not pool and excluded:
+        last = excluded[-1]
+        pool = [sample for sample in SAMPLES if sample["id"] != last]
+    if not pool:
+        pool = SAMPLES
     choice = random.SystemRandom().choice(pool)
     return {
         "id": choice["id"],

@@ -32,6 +32,7 @@ async function request(path, options = {}) {
     timeout = 30000,
     auth = true,
     signal,
+    cache,
   } = options;
 
   const controller = new AbortController();
@@ -50,6 +51,7 @@ async function request(path, options = {}) {
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "include",
       signal: controller.signal,
+      cache,
     });
 
     const text = await response.text();
@@ -129,14 +131,23 @@ export const api = {
   acceptProject: (id, { force = false } = {}) =>
     request(`/projects/${id}/accept${force ? "?force=true" : ""}`, { method: "POST" }),
   declineProject: (id) => request(`/projects/${id}/decline`, { method: "POST" }),
+  // Returns an accepted or declined brief to active review. Nothing is deleted.
+  reopenBrief: (id) => request(`/briefs/${id}/reopen`, { method: "POST" }),
 
   // ── Round 3 ──────────────────────────────────────────────────────────────
-  // Rotating sample bank. excludeId guarantees no repeat on a second click.
-  getSampleBrief: (excludeId) =>
-    request(
-      `/samples/brief${excludeId ? `?exclude_id=${encodeURIComponent(excludeId)}` : ""}`,
-      { auth: false, timeout: 12000 }
-    ),
+  // Rotating sample bank. excludeIds lists every sample already seen, so the
+  // server can avoid repeats across clicks, modals and refreshes.
+  getSampleBrief: (excludeIds = []) => {
+    const ids = (Array.isArray(excludeIds) ? excludeIds : [excludeIds])
+      .filter(Boolean)
+      .map(String);
+    const query = ids.length ? `?exclude_ids=${encodeURIComponent(ids.join(","))}` : "";
+    return request(`/samples/brief${query}`, {
+      auth: false,
+      timeout: 12000,
+      cache: "no-store",
+    });
+  },
 
   getBrief: (id) => request(`/briefs/${id}`),
   getSimilarBriefs: (id) => request(`/briefs/${id}/similar`),

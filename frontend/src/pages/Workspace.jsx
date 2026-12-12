@@ -150,8 +150,10 @@ export default function Workspace() {
   const [accepting, setAccepting] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [isAcceptWarningOpen, setAcceptWarningOpen] = useState(false);
-  const [isReanalyzeOpen, setReanalyzeOpen] = useState(false);
+  const [acceptBlocking, setAcceptBlocking] = useState([]);
   const [isDeclineModalOpen, setDeclineModalOpen] = useState(false);
+  const [isReopenOpen, setReopenOpen] = useState(false);
+  const [reopening, setReopening] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sendingCounter, setSendingCounter] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -310,16 +312,7 @@ export default function Workspace() {
 
   // Re-analyze always reads the original brief text. Client replies live in
   // negotiation_turns, so they are never erased and never fed back into the
-  // parse. No native browser dialog: the app asks in its own dark modal.
-  function requestAnalyze() {
-    if (analyzing || autoAnalyzing) return;
-    if (project?.analysis) {
-      setReanalyzeOpen(true);
-      return;
-    }
-    analyze();
-  }
-
+  // parse. The click runs the extraction at once: no dialog, no extra step.
   async function analyze() {
     if (analyzing || autoAnalyzing) return;
     setAnalyzing(true);
@@ -412,6 +405,15 @@ export default function Workspace() {
   }
 
   const missingCount = project?.analysis?.missing?.length || 0;
+  const unclearCount = project?.analysis?.unclear?.length || 0;
+  const healthScore =
+    typeof project?.analysis?.health_score === "number" ? project.analysis.health_score : 0;
+  // Same 65 line as the server gate: green only when nothing blocks.
+  const canAcceptDirectly =
+    Boolean(project?.analysis) &&
+    missingCount === 0 &&
+    !project.analysis.open_critical &&
+    healthScore >= 65;
 
   async function acceptScope({ force = false } = {}) {
     setAccepting(true);
@@ -426,6 +428,14 @@ export default function Workspace() {
         type: force ? "info" : "success",
       });
     } catch (requestError) {
+      // A 409 is never a dead end: the server names what blocks, and the risk
+      // override modal lets the freelancer confirm anyway with force=true.
+      if (requestError.status === 409) {
+        const blocking = requestError.details?.detail?.blocking;
+        setAcceptBlocking(Array.isArray(blocking) ? blocking : []);
+        setAcceptWarningOpen(true);
+        return;
+      }
       toast({ title: "Could not accept scope", description: requestError.message, type: "error" });
     } finally {
       setAccepting(false);
@@ -433,10 +443,11 @@ export default function Workspace() {
   }
 
   // Accept is never disabled: a fully priced brief accepts instantly (frictionless
-  // happy path), an unpriced one intercepts with the risk warning first.
+  // happy path), anything still blocking intercepts with the risk modal first.
   function requestAccept() {
     if (accepting) return;
-    if (missingCount > 0) {
+    if (!canAcceptDirectly) {
+      setAcceptBlocking([]);
       setAcceptWarningOpen(true);
       return;
     }
@@ -478,6 +489,25 @@ export default function Workspace() {
     }
   }
 
+  async function reopenBrief() {
+    if (reopening) return;
+    setReopening(true);
+    try {
+      const updated = await api.reopenBrief(id);
+      applyProject(updated);
+      setReopenOpen(false);
+      toast({
+        title: "Brief reopened",
+        description: "Back in active review. Negotiation history and SOW snapshots are intact.",
+        type: "success",
+      });
+    } catch (requestError) {
+      toast({ title: "Could not reopen the brief", description: requestError.message, type: "error" });
+    } finally {
+      setReopening(false);
+    }
+  }
+
   async function declineBrief() {
     setDeclining(true);
     try {
@@ -497,6 +527,8 @@ export default function Workspace() {
   }
 
   const parsing = analyzing || autoAnalyzing;
+  // A signed or declined brief is terminal: re-analysis would reopen it.
+  const briefLocked = project?.status === "accepted" || project?.status === "declined";
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -566,11 +598,17 @@ export default function Workspace() {
             size="sm"
             icon={parsing ? undefined : Sparkles}
             loading={parsing}
-            onClick={requestAnalyze}
-            disabled={loading || !project}
+            onClick={analyze}
+            disabled={loading || !project || parsing || briefLocked}
           >
             <span className="hidden sm:inline">
-              {parsing ? "Parsing…" : project?.analysis ? "Re-analyze" : "Analyze scope"}
+              {parsing
+                ? project?.analysis
+                  ? "Re-analyzing…"
+                  : "Parsing…"
+                : project?.analysis
+                  ? "Re-analyze"
+                  : "Analyze scope"}
             </span>
             <span className="sm:hidden">Parse</span>
           </GlowButton>
@@ -631,6 +669,8 @@ export default function Workspace() {
                       onCopy={copyMagicUrl}
                       onAccept={requestAccept}
                       onDecline={requestDecline}
+                      onReopen={() => setReopenOpen(true)}
+                      reopening={reopening}
                     />
                   </div>
                   <div className="shrink-0">
@@ -677,49 +717,32 @@ export default function Workspace() {
         icon={ShieldAlert}
         tone="danger"
         eyebrow="Unpriced risk"
-        title={`Absorb ${missingCount} missing ${missingCount === 1 ? "variable" : "variables"}?`}
-        description={`This request has ${missingCount} missing ${
-          missingCount === 1 ? "variable" : "variables"
-        }. Accepting means absorbing unpriced risk — you own the scope you never priced.`}
+        title="Accept this scope anyway?"
+        description={
+          acceptBlocking.length > 0
+            ? `The server blocked a direct accept: ${acceptBlocking.length} ${
+                acceptBlocking.length === 1 ? "reason remains" : "reasons remain"
+              }. Accepting means absorbing unpriced risk — you own the scope you never priced.`
+            : `This request has ${missingCount} missing and ${unclearCount} unclear ${
+                missingCount + unclearCount === 1 ? "variable" : "variables"
+              }. Accepting means absorbing unpriced risk — you own the scope you never priced.`
+        }
         confirmLabel="Accept anyway"
         cancelLabel="Keep working"
         loading={accepting}
-      />
-
-      <ActionModal
-        open={isReanalyzeOpen}
-        onClose={() => setReanalyzeOpen(false)}
-        onConfirm={() => {
-          setReanalyzeOpen(false);
-          analyze();
-        }}
-        icon={RefreshCw}
-        tone="neutral"
-        eyebrow="Refresh extraction"
-        title="Re-analyze this brief?"
-        description="Re-analyze refreshes the initial brief extraction from the original brief text. Your persisted client replies remain saved in the notebook and negotiation log."
-        confirmLabel="Re-analyze"
-        cancelLabel="Keep current"
-        loading={analyzing}
       >
-        <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-center">
-          <div>
-            <p className="num text-[15px] font-semibold text-white">
-              {(project?.turns || []).filter((turn) => turn.actor === "client").length}
+        {acceptBlocking.length > 0 ? (
+          <div className="space-y-1 rounded-xl border border-accent-rose/20 bg-accent-rose/[0.05] p-3">
+            <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-accent-rose/80">
+              Blocking reasons
             </p>
-            <p className="mt-0.5 text-[8.5px] uppercase tracking-[0.1em] text-ink-400">
-              client replies kept
-            </p>
+            {acceptBlocking.slice(0, 5).map((item) => (
+              <p key={item.id || item.label} className="text-[10.5px] leading-relaxed text-ink-200">
+                {item.label}
+              </p>
+            ))}
           </div>
-          <div>
-            <p className="num text-[15px] font-semibold text-white">
-              {project?.analysis?.confirmed?.length || 0}
-            </p>
-            <p className="mt-0.5 text-[8.5px] uppercase tracking-[0.1em] text-ink-400">
-              confirmed facts now
-            </p>
-          </div>
-        </div>
+        ) : null}
       </ActionModal>
 
       <ActionModal
@@ -734,6 +757,20 @@ export default function Workspace() {
         confirmLabel="Decline brief"
         cancelLabel="Keep it open"
         loading={declining}
+      />
+
+      <ActionModal
+        open={isReopenOpen}
+        onClose={() => setReopenOpen(false)}
+        onConfirm={reopenBrief}
+        icon={RefreshCw}
+        tone="neutral"
+        eyebrow="Reopen brief"
+        title="Return this brief to active review?"
+        description="The brief goes back to active review so you can revise or reverse the decision. Saved negotiation history, confirmed variables and SOW snapshots stay intact."
+        confirmLabel="Reopen brief"
+        cancelLabel="Keep as is"
+        loading={reopening}
       />
     </div>
   );

@@ -43,6 +43,15 @@ export default function NegotiationTimeline({
   const [targets, setTargets] = useState([]);
   const [error, setError] = useState("");
 
+  // Newest turn first, so the latest negotiation update is visible at once.
+  // A copy is sorted: the shared turns array is never mutated in place.
+  const orderedTurns = [...turns].sort((left, right) => {
+    const leftNumber = left.turn_number ?? 0;
+    const rightNumber = right.turn_number ?? 0;
+    if (rightNumber !== leftNumber) return rightNumber - leftNumber;
+    return (Date.parse(right.created_at || "") || 0) - (Date.parse(left.created_at || "") || 0);
+  });
+
   // The follow-up round is prepared automatically: every open item is checked
   // when the modal opens, so sending needs no typing at all.
   useEffect(() => {
@@ -100,7 +109,7 @@ export default function NegotiationTimeline({
           </div>
         ) : (
           <div className="max-h-[300px] space-y-1.5 overflow-y-auto p-2.5">
-            {turns.map((turn) => {
+            {orderedTurns.map((turn) => {
               const resolved = turn.resolved || [];
               const concessions = turn.concessions || [];
               const asked = turn.targets || [];

@@ -1,10 +1,29 @@
-export const SAMPLE_BRIEF = `Hey! We're launching Woofly and need a simple clone of Rover for dog walkers. It should be quick — basically just a booking flow with profiles, payments and chat.
+// Seen sample ids survive modal close, workspace navigation and F5.
+const SEEN_KEY = "briefready_seen_sample_ids";
 
-Budget is flexible, but we're thinking exposure and a small fee for now, with more projects later if it goes well. Can you get the MVP live by end of week? We'll know it when we see it.
+export function readSeenSampleIds() {
+  try {
+    const raw = window.localStorage.getItem(SEEN_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id) => typeof id === "string" && id);
+  } catch {
+    // Private mode or blocked storage: rotation still works per click.
+    return [];
+  }
+}
 
-A few tweaks after launch are fine, and we'd like unlimited revisions until we're happy. Also, please integrate with everything (Stripe, maps, push notifications) and share a full timeline ASAP.`;
-
-export const SAMPLE_META = {
-  title: "Woofly — marketplace MVP",
-  client_name: "Maya Chen · Woofly",
-};
+export function rememberSampleId(id, totalSamples) {
+  if (!id) return [];
+  const total = Number(totalSamples) > 0 ? Number(totalSamples) : 0;
+  const seen = readSeenSampleIds().filter((value) => value !== id);
+  seen.push(id);
+  // A finished cycle restarts at the current brief, so the next click differs.
+  const next = total && seen.length >= total ? [id] : seen;
+  try {
+    window.localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore: the in-form id still guards against an immediate repeat.
+  }
+  return next;
+}

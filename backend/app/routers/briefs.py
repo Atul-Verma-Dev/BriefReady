@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from ..analysis import build_analysis_view, serialize_project, utc_iso
 from ..brief_context import build_brief_context, serialize_turn
 from ..deps import get_repository, get_session_id
-from ..memory import owner_key
+from ..memory import owner_key, sync_brief_memory
 from ..models import CounterRequest, ProjectOut, SowRequest, SowSnapshotOut
 from ..negotiation import open_items
 from ..sow_generator import blocking_variables, compile_sow
@@ -34,6 +34,37 @@ async def get_brief(
 ) -> ProjectOut:
     record = await _owned(repo, brief_id, session_id)
     return await _out(repo, record)
+
+
+@router.post("/{brief_id}/reopen", response_model=ProjectOut)
+async def reopen_brief(
+    brief_id: str,
+    session_id: str = Depends(get_session_id),
+    repo=Depends(get_repository),
+) -> ProjectOut:
+    """Return an accepted or declined brief to active review. History is kept."""
+    record = await _owned(repo, brief_id, session_id)
+    if record.get("status") not in {"accepted", "declined"}:
+        return await _out(repo, record)
+
+    view = build_analysis_view(record) or {}
+    # Same active convention as the rest of the app: a brief with open questions
+    # is waiting on the client, a fully answered one is back in drafting.
+    status = (
+        "pending_client"
+        if (view.get("missing") or view.get("unclear"))
+        else "drafting"
+    )
+    state = deepcopy(record.get("brief_state") or {})
+    state["reopened_at"] = utc_iso()
+    # Turns, client answers, demotions and SOW snapshots are never removed.
+    state.pop("forced_override", None)
+
+    updated = await repo.update(brief_id, {"status": status, "brief_state": state})
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Brief not found in this session.")
+    await sync_brief_memory(repo, updated)
+    return await _out(repo, updated)
 
 
 @router.get("/{brief_id}/similar")
