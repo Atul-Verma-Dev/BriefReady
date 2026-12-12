@@ -130,6 +130,51 @@ export const api = {
     request(`/projects/${id}/accept${force ? "?force=true" : ""}`, { method: "POST" }),
   declineProject: (id) => request(`/projects/${id}/decline`, { method: "POST" }),
 
+  // ── Round 3 ──────────────────────────────────────────────────────────────
+  // Rotating sample bank. excludeId guarantees no repeat on a second click.
+  getSampleBrief: (excludeId) =>
+    request(
+      `/samples/brief${excludeId ? `?exclude_id=${encodeURIComponent(excludeId)}` : ""}`,
+      { auth: false, timeout: 12000 }
+    ),
+
+  getBrief: (id) => request(`/briefs/${id}`),
+  getSimilarBriefs: (id) => request(`/briefs/${id}/similar`),
+
+  // The server enforces the same Scope Health gate as accept. A 409 carries
+  // detail.blocking, so the caller can name every unpriced variable.
+  generateSow: (id, { force = false } = {}) =>
+    request(`/briefs/${id}/sow`, { method: "POST", body: { force }, timeout: 30000 }),
+  getLatestSow: (id) => request(`/briefs/${id}/sow/latest`),
+
+  getNegotiation: (id) => request(`/briefs/${id}/negotiation`),
+  sendCounterRound: (id, payload) =>
+    request(`/briefs/${id}/negotiation/counter`, {
+      method: "POST",
+      body: payload,
+      timeout: 30000,
+    }),
+
+  getQaBrief: (token) => request(`/qa/${token}`, { auth: false, timeout: 20000 }),
+  // Both client modes send the same body: `answers` for the Structured Form,
+  // `reply` for Quick Reply, and an optional `notes` counter-proposal. The
+  // server composes one evaluation text, so the live bar and the save agree.
+  previewQaReply: (token, payload, signal) =>
+    request(`/qa/${token}/preview`, {
+      method: "POST",
+      auth: false,
+      body: payload,
+      timeout: 12000,
+      signal,
+    }),
+  submitQaTurn: (token, payload) =>
+    request(`/qa/${token}`, {
+      method: "POST",
+      auth: false,
+      body: payload,
+      timeout: 30000,
+    }),
+
   // The server groups the daily trend by calendar day, so it needs to know
   // which timezone those days belong to. getTimezoneOffset() is minutes behind
   // UTC (IST = -330); sending it keeps "today" from reporting as yesterday.

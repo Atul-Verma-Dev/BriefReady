@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 ProjectStatus = Literal["drafting", "pending_client", "accepted", "declined"]
 Severity = Literal["critical", "high", "medium", "low"]
@@ -114,7 +114,9 @@ class AnswerSubmission(BaseModel):
             raise ValueError("Too many answers submitted.")
         cleaned: dict[str, str] = {}
         for key, raw in value.items():
-            if not isinstance(key, str) or len(key) > 64 or not isinstance(raw, str):
+            if not isinstance(key, str) or len(key) > 64:
+                continue
+            if not isinstance(raw, str):
                 continue
             text = " ".join(raw.split()).strip()
             if len(text) > 2000:
@@ -154,6 +156,91 @@ class AnswerResult(BaseModel):
     answered_count: int
     confirmed_count: int
     submitted_at: str
+
+
+# ── Multi-turn negotiation ───────────────────────────────────────────────────
+
+
+class QaReplyRequest(BaseModel):
+    """One client turn, in either mode.
+
+    ``answers`` is the Structured Form (question id -> free text). ``reply`` is
+    the Quick Reply paragraph. ``notes`` is the optional counter-proposal box.
+    The router composes one canonical reply text, so both modes run through the
+    exact same evaluation path and cannot drift apart.
+    """
+
+    reply: str = Field(default="", max_length=4000)
+    answers: dict[str, str] = Field(default_factory=dict)
+    notes: str = Field(default="", max_length=2000)
+    respondent_email: EmailStr | None = None
+
+    @field_validator("reply", "notes", mode="before")
+    @classmethod
+    def _strip(cls, value):
+        return " ".join(str(value or "").split()).strip()
+
+    @field_validator("answers")
+    @classmethod
+    def _clean_answers(cls, value: dict[str, str]) -> dict[str, str]:
+        if not isinstance(value, dict):
+            return {}
+        if len(value) > 40:
+            raise ValueError("Too many answers submitted.")
+        cleaned: dict[str, str] = {}
+        for key, raw in value.items():
+            if not isinstance(key, str) or not key or len(key) > 64:
+                continue
+            if not isinstance(raw, str):
+                continue
+            text = " ".join(raw.split()).strip()
+            if len(text) > 2000:
+                raise ValueError("Each answer must be 2,000 characters or fewer.")
+            if text:
+                cleaned[key] = text
+        return cleaned
+
+    @model_validator(mode="after")
+    def _at_least_one(self):
+        if not (self.reply.strip() or self.answers or self.notes.strip()):
+            raise ValueError("Answer at least one question or write a reply.")
+        return self
+
+
+# The preview and the submit accept the same body. Keeping one model is what
+# stops the live bar from disagreeing with what actually gets saved.
+QaPreviewRequest = QaReplyRequest
+
+
+class CounterRequest(BaseModel):
+    # No minimum: the follow-up round is prepared automatically from the open
+    # items, so the note is pure optional context.
+    note: str = Field(default="", max_length=2000)
+    target_item_ids: list[str] = Field(default_factory=list, max_length=40)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _strip_note(cls, value):
+        return " ".join(str(value or "").split()).strip()
+
+
+# ── Statement of Work ────────────────────────────────────────────────────────
+
+
+class SowRequest(BaseModel):
+    force: bool = False
+
+
+class SowSnapshotOut(BaseModel):
+    id: int | None = None
+    brief_id: str
+    version: int
+    scope_health_score: int | None = None
+    forced_override: bool = False
+    unresolved_risks: list[dict] = Field(default_factory=list)
+    markdown: str
+    content_hash: str
+    created_at: str
 
 
 # ── AI extraction (strict) ───────────────────────────────────────────────────
@@ -203,6 +290,12 @@ class ProjectOut(BaseModel):
     client_submitted_at: str | None = None
     created_at: str
     updated_at: str
+    # Round 3 additions. All defaulted, so every existing client keeps working.
+    turns: list[dict[str, Any]] = Field(default_factory=list)
+    similar_risks: list[dict[str, Any]] = Field(default_factory=list)
+    memory_status: str = "unavailable"
+    sow_version: int | None = None
+    concessions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ProjectList(BaseModel):

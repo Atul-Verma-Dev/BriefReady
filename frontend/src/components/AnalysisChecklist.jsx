@@ -248,10 +248,19 @@ export default function AnalysisChecklist({ analysis }) {
                           client
                         </span>
                       )}
+                      {item.source === "contradiction" && (
+                        <span className="rounded-full border border-accent-rose/20 bg-accent-rose/[0.07] px-1.5 py-px text-[7.5px] font-semibold uppercase tracking-[0.1em] text-accent-rose">
+                          reopened
+                        </span>
+                      )}
                     </span>
                     {!expanded && (
                       <span className="mt-0.5 line-clamp-1 block text-[10px] text-ink-400">
-                        {item.question || item.detail}
+                        {/* A client-resolved variable must lead with the answer the
+                            client actually gave, not the old unanswered question. */}
+                        {tab === "confirmed"
+                          ? item.resolved_value || item.detail || item.question
+                          : item.question || item.detail}
                       </span>
                     )}
                   </span>
@@ -287,11 +296,22 @@ export default function AnalysisChecklist({ analysis }) {
                       className="overflow-hidden"
                     >
                       <div className="px-3.5 pb-3.5 pl-[38px]">
-                        {item.question && (
+                        {tab === "confirmed" && (item.resolved_value || item.detail) && (
+                          <p className="text-[11px] leading-relaxed text-ink-200">
+                            {item.resolved_value || item.detail}
+                          </p>
+                        )}
+                        {tab !== "confirmed" && item.question && (
                           <p className="text-[11px] leading-relaxed text-ink-200">{item.question}</p>
                         )}
-                        {item.detail && !item.question && (
+                        {tab !== "confirmed" && item.detail && !item.question && (
                           <p className="text-[11px] leading-relaxed text-ink-200">{item.detail}</p>
+                        )}
+                        {tab === "confirmed" && item.question && (
+                          <p className="mt-1 text-[10px] leading-relaxed text-ink-500">
+                            <span className="font-medium text-ink-400">Asked: </span>
+                            {item.question}
+                          </p>
                         )}
                         {item.why && (
                           <p className="mt-1.5 text-[10px] leading-relaxed text-ink-500">

@@ -44,6 +44,7 @@ export default function ActionModal({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   loading = false,
+  children,
 }) {
   const palette = TONES[tone] || TONES.neutral;
 
@@ -130,6 +131,8 @@ export default function ActionModal({
               >
                 {description}
               </p>
+
+              {children ? <div className="mt-3">{children}</div> : null}
 
               <div className="mt-5 grid gap-2 sm:grid-cols-[1fr_1.15fr]">
                 <button

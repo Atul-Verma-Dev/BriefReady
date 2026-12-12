@@ -99,27 +99,101 @@ def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
     answers = _answer_map(record)
-    confirmed = [deepcopy(item) for item in base.get("confirmed", [])]
+    # A contradiction reopens a variable. The demotion map is persisted in
+    # brief_state, so it survives a refresh without a new table or column.
+    demoted = {
+        str(key): value
+        for key, value in (state.get("demoted") or {}).items()
+        if isinstance(value, dict)
+    }
+    confirmed: list[dict[str, Any]] = []
     unclear: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     newly_confirmed: list[str] = []
 
+    for item in base.get("confirmed", []):
+        key = str(item.get("id"))
+        answer = answers.get(key)
+        if key in demoted and not answer:
+            reopened = deepcopy(item)
+            reopened["detail"] = str(demoted[key].get("reason") or "")
+            reopened["question"] = str(
+                demoted[key].get("question")
+                or f"Client indicated a change — confirm the final {item.get('label')}."
+            )
+            reopened["source"] = "contradiction"
+            reopened["demoted_at"] = demoted[key].get("at")
+            reopened["severity"] = "high"
+            unclear.append(reopened)
+            continue
+        merged = deepcopy(item)
+        if answer:
+            # The client re-stated this fact: the concrete answer replaces the
+            # extraction detail and is what the ledger must show first.
+            merged["detail"] = answer["answer"]
+            merged["resolved_value"] = answer["answer"]
+            merged["answer"] = answer["answer"]
+            merged["answered_at"] = answer.get("answered_at")
+            merged["source"] = "client"
+            newly_confirmed.append(key)
+        confirmed.append(merged)
+
     for kind, target in (("unclear", unclear), ("missing", missing)):
         for item in base.get(kind, []):
-            answer = answers.get(item.get("id"))
+            key = str(item.get("id"))
+            answer = answers.get(key)
             if answer:
                 merged = deepcopy(item)
                 merged["detail"] = answer["answer"]
+                merged["resolved_value"] = answer["answer"]
                 merged["answer"] = answer["answer"]
                 merged["answered_at"] = answer.get("answered_at")
                 merged["source"] = "client"
                 confirmed.append(merged)
-                newly_confirmed.append(item.get("id"))
+                newly_confirmed.append(key)
             else:
                 target.append(deepcopy(item))
 
     risk_flags = list(base.get("risk_flags") or [])
+    # Scope concessions flagged during negotiation are permanent: the client
+    # added scope or contradicted a locked constraint. They stay in the score
+    # until the freelancer re-analyzes the brief.
+    concessions = [
+        deepcopy(item)
+        for item in (state.get("concessions") or [])
+        if isinstance(item, dict) and str(item.get("label") or "").strip()
+    ]
+    seen_flags = {str(flag).lower() for flag in risk_flags}
+    for concession in concessions:
+        label = str(concession.get("label") or "").strip()
+        if label and label.lower() not in seen_flags:
+            seen_flags.add(label.lower())
+            risk_flags.append(label)
     question_count = len(base.get("unclear", [])) + len(base.get("missing", []))
+    # The living brief: client-resolved facts, in the client's own words. Built
+    # from the stored answers, so the notebook section needs zero LLM calls.
+    clarifications = [
+        {
+            "id": str(item.get("id")),
+            "label": str(item.get("label") or "Scope detail"),
+            "value": str(item.get("resolved_value") or item.get("detail") or "").strip(),
+            "question": str(item.get("question") or ""),
+            "answered_at": item.get("answered_at"),
+        }
+        for item in confirmed
+        if item.get("source") == "client"
+        and str(item.get("resolved_value") or item.get("detail") or "").strip()
+    ]
+    reopened = [
+        {
+            "id": str(item.get("id")),
+            "label": str(item.get("label") or "Scope detail"),
+            "reason": str(item.get("detail") or ""),
+            "question": str(item.get("question") or ""),
+        }
+        for item in unclear
+        if item.get("source") == "contradiction"
+    ]
 
     return {
         "summary": base.get("summary", ""),
@@ -139,8 +213,11 @@ def build_analysis_view(record: dict[str, Any]) -> dict[str, Any] | None:
         "analyzed_at": base.get("analyzed_at"),
         "health_score": compute_health(missing, unclear, risk_flags),
         "question_count": question_count,
-        "answered_count": len(answers),
+        "answered_count": sum(1 for key in answers if key not in demoted),
         "newly_confirmed": newly_confirmed,
+        "concessions": concessions,
+        "clarifications": clarifications,
+        "reopened": reopened,
     }
 
 

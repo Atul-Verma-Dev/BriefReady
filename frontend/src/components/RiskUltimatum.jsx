@@ -82,8 +82,8 @@ export default function RiskUltimatum({
       ? "Price the risk before you reply."
       : ready
         ? "This scope can be signed."
-        : missing.length > 0
-          ? `${missing.length} critical ${missing.length === 1 ? "gap" : "gaps"} still open.`
+                  : missing.length > 0
+          ? `${missing.length} unpriced ${missing.length === 1 ? "variable" : "variables"} still open.`
           : "The brief is still too vague.";
 
   return (
@@ -118,7 +118,7 @@ export default function RiskUltimatum({
             )}
           >
             <span className={cn("h-1.5 w-1.5 rounded-full", tone.dot, !accepted && !ready && "animate-pulse")} />
-            {accepted || ready ? "Sign-off clear" : analysis ? "Sign-off blocked" : "Unpriced"}
+            {accepted || ready ? "Sign-off clear" : analysis ? "Unpriced risk" : "Unpriced"}
           </span>
         </div>
 

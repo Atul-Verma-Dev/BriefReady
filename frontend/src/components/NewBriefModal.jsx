@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, ClipboardPaste, FileText, Sparkles, Wand2 } from "lucide-react";
 import Modal from "./ui/Modal";
@@ -16,7 +16,11 @@ export default function NewBriefModal({ open, onClose }) {
   const [clientName, setClientName] = useState("");
   const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
   const [error, setError] = useState("");
+  // The id of the sample currently in the form, so the server never returns it
+  // twice in a row.
+  const sampleIdRef = useRef("");
 
   useEffect(() => {
     if (!open) return;
@@ -25,6 +29,8 @@ export default function NewBriefModal({ open, onClose }) {
     setBrief("");
     setError("");
     setBusy(false);
+    setLoadingSample(false);
+    sampleIdRef.current = "";
   }, [open]);
 
   async function submit(event) {
@@ -57,11 +63,25 @@ export default function NewBriefModal({ open, onClose }) {
     }
   }
 
-  function useSample() {
-    setTitle(SAMPLE_META.title);
-    setClientName(SAMPLE_META.client_name);
-    setBrief(SAMPLE_BRIEF);
+  async function useSample() {
+    if (loadingSample) return;
+    setLoadingSample(true);
     setError("");
+    try {
+      const sample = await api.getSampleBrief(sampleIdRef.current || undefined);
+      sampleIdRef.current = sample.id;
+      setTitle(sample.title);
+      setClientName(sample.client_name);
+      setBrief(sample.brief_text);
+    } catch {
+      // Offline fallback: the bundled brief still opens a usable workspace.
+      sampleIdRef.current = "local-fallback";
+      setTitle(SAMPLE_META.title);
+      setClientName(SAMPLE_META.client_name);
+      setBrief(SAMPLE_BRIEF);
+    } finally {
+      setLoadingSample(false);
+    }
   }
 
   return (
@@ -88,10 +108,11 @@ export default function NewBriefModal({ open, onClose }) {
           <button
             type="button"
             onClick={useSample}
-            className="mt-1 hidden shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[10.5px] font-medium text-ink-300 transition hover:border-accent-cyan/30 hover:text-accent-cyan sm:inline-flex"
+            disabled={loadingSample}
+            className="mt-1 hidden shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[10.5px] font-medium text-ink-300 transition hover:border-accent-cyan/30 hover:text-accent-cyan disabled:opacity-60 sm:inline-flex"
           >
-            <Wand2 className="h-3 w-3" />
-            Use sample
+            <Wand2 className={cn("h-3 w-3", loadingSample && "animate-pulse")} />
+            {loadingSample ? "Loading…" : "Try sample data"}
           </button>
         </div>
 
@@ -131,10 +152,11 @@ export default function NewBriefModal({ open, onClose }) {
           <button
             type="button"
             onClick={useSample}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/[0.09] py-2 text-[11px] text-ink-400 transition hover:border-accent-violet/30 hover:text-accent-violet sm:hidden"
+            disabled={loadingSample}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/[0.09] py-2 text-[11px] text-ink-400 transition hover:border-accent-violet/30 hover:text-accent-violet disabled:opacity-60 sm:hidden"
           >
-            <Wand2 className="h-3 w-3" />
-            Load the sample client brief
+            <Wand2 className={cn("h-3 w-3", loadingSample && "animate-pulse")} />
+            {loadingSample ? "Loading sample…" : "Try sample data"}
           </button>
 
           {error && (

@@ -105,13 +105,22 @@ function PublicClientPortal() {
           </PageTransition>
         }
       />
+      {/* Alias so /qa/:token works too. Both stay public and outside AuthProvider. */}
+      <Route
+        path="/qa/:token"
+        element={
+          <PageTransition>
+            <ClientQA />
+          </PageTransition>
+        }
+      />
     </Routes>
   );
 }
 
 function RouterContent() {
   const location = useLocation();
-  if (location.pathname.startsWith("/q/")) {
+  if (location.pathname.startsWith("/q/") || location.pathname.startsWith("/qa/")) {
     return <PublicClientPortal />;
   }
   return (

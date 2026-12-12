@@ -1,13 +1,21 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { FileText, Loader2, Radar, Sparkles } from "lucide-react";
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  FileText,
+  Loader2,
+  MessageSquare,
+  Radar,
+  Sparkles,
+} from "lucide-react";
 import {
   MARGIN_NOTES,
   SEVERITY_STYLES,
   detectRisks,
   riskSummary,
 } from "../lib/toxic";
-import { cn, wordCount } from "../lib/utils";
+import { cn, timeAgo, wordCount } from "../lib/utils";
 
 /**
  * Rules rendered as hand-drawn circles. Everything else gets a wavy underline.
@@ -153,6 +161,10 @@ export default function AnnotatedBriefPanel({
   const { tokens, notes, riskCount } = useMemo(() => parseBrief(value), [value]);
   const summary = useMemo(() => riskSummary(detectRisks(value)), [value]);
   const analysis = project?.analysis;
+  const turns = project?.turns || [];
+  // Hydrated from brief_state.client_answers on every load: no LLM, no rewrite
+  // of the original brief. This is the living brief inside the notebook.
+  const clarifications = analysis?.clarifications || [];
   const words = wordCount(value);
   const selected = selectedId
     ? summary.find((entry) => entry.rule.id === selectedId) || null
@@ -351,7 +363,142 @@ export default function AnnotatedBriefPanel({
             </div>
           )}
         </div>
+
+        {/* Living brief: client-confirmed facts, appended to the bottom of the
+            document. The raw brief above is immutable; this block is generated
+            from stored answers, so F5 rebuilds it with zero model calls. */}
+        {clarifications.length > 0 ? (
+          <div className="shrink-0 border-t border-white/[0.07] bg-accent-lime/[0.015] px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-3 w-3 shrink-0 text-accent-lime" aria-hidden="true" />
+              <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-accent-lime/90">
+                Client clarifications
+              </span>
+              <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-px font-mono text-[8.5px] text-ink-400">
+                {clarifications.length}
+              </span>
+              <span className="ml-auto font-mono text-[8px] uppercase tracking-[0.1em] text-ink-600">
+                saved · no re-analysis
+              </span>
+            </div>
+            <div className="no-scrollbar mt-1.5 max-h-[132px] divide-y divide-white/[0.05] overflow-y-auto">
+              {clarifications.map((item) => (
+                <div key={item.id} className="py-1.5 first:pt-0 last:pb-0">
+                  <div className="flex items-baseline gap-1.5">
+                    <p className="min-w-0 flex-1 truncate text-[10px] font-medium text-ink-100">
+                      {item.label}
+                    </p>
+                    {item.answered_at ? (
+                      <span className="shrink-0 font-mono text-[7.5px] text-ink-600">
+                        {timeAgo(item.answered_at)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-0.5 text-[10.5px] leading-relaxed text-ink-200">{item.value}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      {/* Persisted client replies: read from negotiation_turns on every load, so a
+          hard refresh rebuilds them. The original brief above is never rewritten. */}
+      {turns.length > 0 ? (
+        <div className="mx-3 mb-2 shrink-0 overflow-hidden rounded-xl border border-accent-cyan/15 bg-accent-cyan/[0.03] sm:mx-4">
+          <div className="flex items-center gap-2 border-b border-white/[0.05] px-3 py-2">
+            <MessageSquare className="h-3 w-3 text-accent-cyan" aria-hidden="true" />
+            <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-ink-300">
+              Client replies
+            </span>
+            <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-px font-mono text-[8.5px] text-ink-400">
+              {turns.length}
+            </span>
+            <span className="ml-auto font-mono text-[8px] uppercase tracking-[0.1em] text-ink-600">
+              saved · survives refresh
+            </span>
+          </div>
+          <div className="no-scrollbar max-h-[168px] space-y-1.5 overflow-y-auto p-2">
+            {turns.map((turn) => {
+              const resolved = turn.resolved || [];
+              const concessions = turn.concessions || [];
+              const delta = typeof turn.score_delta === "number" ? turn.score_delta : null;
+              return (
+                <div
+                  key={turn.id}
+                  className="rounded-lg border border-white/[0.06] bg-ink-950/40 px-2.5 py-2"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={cn(
+                        "rounded-full border px-1.5 py-px text-[7.5px] font-semibold uppercase tracking-[0.08em]",
+                        turn.actor === "client"
+                          ? "border-accent-cyan/25 bg-accent-cyan/[0.07] text-accent-cyan"
+                          : "border-accent-violet/25 bg-accent-violet/[0.08] text-accent-violet"
+                      )}
+                    >
+                      {turn.actor === "client" ? "Client" : "You"}
+                    </span>
+                    <span className="font-mono text-[8px] text-ink-500">#{turn.turn_number}</span>
+                    {delta !== null ? (
+                      <span
+                        className={cn(
+                          "rounded font-mono text-[8px]",
+                          delta > 0
+                            ? "text-accent-lime"
+                            : delta < 0
+                              ? "text-accent-rose"
+                              : "text-ink-500"
+                        )}
+                      >
+                        {delta > 0 ? "+" : ""}
+                        {delta}
+                      </span>
+                    ) : null}
+                    <span className="ml-auto font-mono text-[7.5px] text-ink-600">
+                      {timeAgo(turn.created_at)}
+                    </span>
+                  </div>
+                  {turn.reply ? (
+                    <p className="mt-1 text-[10.5px] leading-relaxed text-ink-200">{turn.reply}</p>
+                  ) : null}
+                  {turn.note ? (
+                    <p className="mt-1 text-[10px] leading-relaxed text-ink-300">
+                      <span className="font-medium text-accent-violet">Asked: </span>
+                      {turn.note}
+                    </p>
+                  ) : null}
+                  {resolved.length > 0 ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {resolved.map((item) => (
+                        <span
+                          key={item.id || item.label}
+                          className="inline-flex items-center gap-1 rounded border border-accent-lime/20 bg-accent-lime/[0.05] px-1.5 py-px text-[8px] text-accent-lime"
+                        >
+                          <CheckCircle2 className="h-2 w-2" />
+                          {item.label}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {concessions.length > 0 ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {concessions.map((item, index) => (
+                        <span
+                          key={`${item.label}-${index}`}
+                          className="rounded border border-accent-rose/20 bg-accent-rose/[0.05] px-1.5 py-px text-[8px] text-accent-rose/90"
+                        >
+                          {item.label}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       <div className="shrink-0 border-t border-white/[0.06] bg-ink-950/25 px-4 py-3">
         <div className="flex items-center gap-2">

@@ -62,6 +62,12 @@ IGNORE ACKNOWLEDGED GAPS: If the author explicitly lists pending questions, "cla
 
 OPERATIONAL SEVERITY: if a macro budget (a total project price, a range, or a funded phase) is stated, then missing specific vendor or implementation choices — which payment gateway, which shipping provider, which ESP, which hosting tier, which analytics tool, which auth library — are strictly MEDIUM or LOW severity. They are never high and never critical, because the money and the boundaries are already agreed. Choose medium when the choice affects launch readiness, low when it is a substitution detail. Only when NO budget figure exists may a missing payment or delivery mechanism rise to high, and even then it stays operational detail.
 
+IN-DEPTH FIRST PASS — do the whole job in this response.
+- Pass 1 is the only mining pass. Surface every genuine commercial gap now: missing deliverables, budget and payment ambiguity, timeline ambiguity, acceptance and revision traps, ownership and handover, and hidden operational work.
+- Use the full width of the schema when the brief earns it: up to 4 unclear items and up to 5 missing items. Do not hold findings back for a later round.
+- Never split one gap into several items to look thorough. One decision per item.
+- Later negotiation rounds may only evaluate the items you ask here, so a shallow first pass permanently hides risk.
+
 Rules:
 - confirmed: 2-5 items. Only facts explicitly present in the brief. Never invent a budget, date or deliverable.
 - unclear: 1-4 items. Things mentioned but ambiguous or contradictory.
@@ -421,6 +427,138 @@ async def _gemini_extract(
         model=model,
         attempts=validation_failures,
     )
+
+
+# ── Generic JSON completion (Round 3: anchored delta review) ──────────────────
+# Used by the negotiation loop when the prompt is not the brief-extraction one.
+# Same failover order as the extractor: Groq → Gemini → caller's deterministic
+# fallback. Strict 5s budget so a stalled provider can never hold the request.
+GENERIC_TIMEOUT_SECONDS = 5.0
+
+
+async def _post_groq_generic(
+    client: httpx.AsyncClient,
+    model: str,
+    system_prompt: str,
+    user_content: str,
+    max_tokens: int,
+) -> str:
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": 0.0,
+        "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+    }
+    if "gpt-oss" in model:
+        payload["reasoning_effort"] = "low"
+
+    response = await client.post(
+        GROQ_URL,
+        headers={
+            "Authorization": f"Bearer {settings.groq_api_key}",
+            "Content-Type": "application/json",
+        },
+        json=payload,
+    )
+    if response.status_code in {400, 404}:
+        body = response.text.lower()
+        if any(
+            token in body
+            for token in (
+                "decommissioned",
+                "model_not_found",
+                "does not exist",
+                "invalid model",
+                "model has been retired",
+            )
+        ):
+            raise _ModelUnavailable(f"{model}: {response.text[:200]}")
+    if response.status_code >= 400:
+        raise RuntimeError(f"Groq HTTP {response.status_code}: {response.text[:300]}")
+    try:
+        return response.json()["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Groq returned an unexpected response shape.") from exc
+
+
+async def _post_gemini_generic(
+    client: httpx.AsyncClient,
+    model: str,
+    system_prompt: str,
+    user_content: str,
+    max_tokens: int,
+) -> str:
+    response = await client.post(
+        GEMINI_URL.format(model=model),
+        headers={
+            "x-goog-api-key": settings.gemini_api_key or "",
+            "Content-Type": "application/json",
+        },
+        json={
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": f"{system_prompt}\n\n{user_content}"}],
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": max_tokens,
+                "responseMimeType": "application/json",
+            },
+        },
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"Gemini HTTP {response.status_code}: {response.text[:300]}")
+    try:
+        parts = response.json()["candidates"][0]["content"]["parts"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Gemini returned an unexpected response shape.") from exc
+    return "".join(str(part.get("text") or "") for part in parts)
+
+
+async def complete_json(
+    system_prompt: str,
+    user_content: str,
+    *,
+    max_tokens: int = 1200,
+) -> tuple[str | None, str | None]:
+    """Return (raw JSON text, model). (None, None) when every tier is down."""
+    if settings.groq_api_key:
+        try:
+            async with httpx.AsyncClient(timeout=GENERIC_TIMEOUT_SECONDS) as client:
+                for model in _model_candidates():
+                    try:
+                        content = await _post_groq_generic(
+                            client, model, system_prompt, user_content, max_tokens
+                        )
+                    except _ModelUnavailable:
+                        continue
+                    except Exception as exc:  # noqa: BLE001 - try Gemini next
+                        logger.info("Groq JSON completion failed (%s): %s", model, exc)
+                        break
+                    if content.strip():
+                        return content, model
+        except Exception as exc:  # noqa: BLE001 - never block the caller
+            logger.info("Groq JSON completion unavailable: %s", exc)
+
+    if settings.gemini_api_key:
+        try:
+            async with httpx.AsyncClient(timeout=GENERIC_TIMEOUT_SECONDS) as client:
+                model = settings.gemini_model
+                content = await _post_gemini_generic(
+                    client, model, system_prompt, user_content, max_tokens
+                )
+                if content.strip():
+                    return content, model
+        except Exception as exc:  # noqa: BLE001 - the rules engine is the last resort
+            logger.info("Gemini JSON completion unavailable: %s", exc)
+
+    return None, None
 
 
 BRIEF_MERGE_SYSTEM_PROMPT = """You merge client clarifications into a freelancer's project brief.

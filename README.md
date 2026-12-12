@@ -160,6 +160,9 @@ One primary table, `projects`, with the entire brief state in a `brief_state` **
 | `accounts` | Display names, independent of workspace state |
 | `analysis_events` | Per-attempt engine, model, latency, validation outcome |
 | `otp_codes` | Code, expiry, attempt counter — serverless instances share no memory |
+| `negotiation_turns` | One row per client or freelancer exchange, with score before/after and the delta items |
+| `sow_snapshots` | Versioned Statement of Work Markdown, its SHA-256 scope lock, forced-override flag and unresolved risks |
+| `brief_embeddings` | `pgvector(768)` embedding per brief plus outcome, score and risk pillars (created only when the extension exists) |
 
 Two hardening details matter in a serverless runtime:
 
@@ -247,6 +250,7 @@ Acceptance is a server decision, not a button state.
 | `GROQ_MODEL` | No | Groq model id. Default `openai/gpt-oss-20b`. |
 | `GEMINI_API_KEY` | No | Second-tier key. `GOOGLE_API_KEY` is accepted as an alias. |
 | `GEN_MODEL_FLASH` | No | Gemini model id. Default `gemini-3.5-flash-lite`. |
+| `GEN_MODEL_EMBEDDING` | No | Gemini embedding model id for historical risk memory (e.g. `gemini-embedding-2`). Read dynamically; empty → risk memory reports `unavailable` and every flow still works. |
 | `BREVO_API_KEY` | Production: yes | OTP delivery. Empty → mock channel returning `dev_code` when `OTP_DEV_MODE` is on. |
 | `BREVO_SENDER_EMAIL` | No | Verified Brevo sender. Default `no-reply@briefready.app`. |
 | `BREVO_SENDER_NAME` | No | Sender display name. Default `BriefReady`. |
@@ -303,13 +307,36 @@ Open `http://127.0.0.1:5173`. Vite proxies `/api` to port `8000`, so no CORS or 
 
 ### 3. First run (no keys, no database)
 
-1. Paste a vague brief on `/dashboard` → **New brief**.
+1. Paste a vague brief on `/dashboard` → **New brief** (or press **Try sample data** twice: the bank rotates).
 2. Run the analysis. Without `GROQ_API_KEY`, the deterministic engine returns a fully typed extraction.
 3. Open the workspace, click **Generate link**, and open `/q/:token` in an incognito window.
-4. Answer the questions and submit. The score is recomputed and the dashboard moves.
-5. Claim the workspace with an email; with `OTP_DEV_MODE=true` the six-digit code is shown in the UI.
+4. Reply in your own words. The sticky bar previews the score before you send, the reply is persisted in `negotiation_turns`, and it survives every refresh.
+5. Back in the workspace, read the **Negotiation Diff**, open a follow-up round, and compile a **Statement of Work** (force it to see the explicit exclusions).
+6. Claim the workspace with an email; with `OTP_DEV_MODE=true` the six-digit code is shown in the UI.
 
-### 4. Production deploy (two Vercel projects, no code changes)
+### 4. Tests
+
+`pytest` is a development dependency and is deliberately absent from `requirements.txt` (the Vercel bundle stays lean).
+
+```bash
+cd backend
+.venv/bin/pip install pytest
+.venv/bin/python -m pytest tests -q
+```
+
+The suite runs with no database and no keys: it pins `DATABASE_URL`, `GROQ_API_KEY` and `GEMINI_API_KEY` to empty **before** importing the app, so `backend/.env` can never leak a live Neon DSN or a paid key into a test run.
+
+### 5. Risk memory (optional)
+
+Run once against Neon (or any Postgres with pgvector):
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+`RUN_SCHEMA_INIT=true` then creates `brief_embeddings` on the next start. Without pgvector, startup logs one warning and every feature except similarity search still works. Set `GEN_MODEL_EMBEDDING` to the embedding model your key can call.
+
+### 6. Production deploy (two Vercel projects, no code changes)
 
 1. **Backend project** — root directory `backend`. Set `DATABASE_URL`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `ENVIRONMENT=production`, `OTP_DEV_MODE=false`, and `CORS_ORIGINS` to the exact frontend origin.
 2. **Frontend project** — root directory `frontend`. Set `VITE_API_URL` to the backend origin. Optionally set `VITE_PUBLIC_APP_URL` to the frontend origin.
@@ -319,6 +346,55 @@ Open `http://127.0.0.1:5173`. Vite proxies `/api` to port `8000`, so no CORS or 
 `backend/vercel.json` pins the FastAPI entrypoint, region, and function budget; `frontend/vercel.json` adds the SPA rewrite so `/q/:token` deep links resolve.
 
 ---
+
+## Round 3 — Persistence, Contracts and Risk Memory
+
+### Client replies that survive a refresh
+
+Client answers are never written into `projects.brief_text`. Every exchange is a row in
+`negotiation_turns` (`actor`, `turn_number`, `payload_json`, `score_before`, `score_after`,
+`score_delta`, `delta_items_json`). `GET /api/projects/{id}` (and `/api/briefs/{id}`) returns the
+ordered turns, so the Live Notebook rebuilds the formatted client-reply block after `F5` with **zero
+LLM calls**. The original brief stays immutable.
+
+### Multi-turn negotiation without an infinite loop
+
+The client portal is one free-form textarea, not a rigid form. Two speeds keep it honest:
+
+- **Preview** (`POST /api/qa/{token}/preview`) is deterministic: field-completion math, the 16 regex
+  risk rules and a server-side Scope Health projection. No LLM, no database write.
+- **Submit** (`POST /api/qa/{token}`) runs an **anchored delta review**: Groq → Gemini → rules. The
+  model sees the original brief as read-only context, the locked items, the open items it may
+  evaluate by id, and the client's new reply. It is forbidden from mining the brief for new
+  questions. `scope_concessions` is uncapped in count but only accepted for explicit new scope or an
+  explicit contradiction of a locked constraint.
+
+Resolved items become confirmed answers and stay locked (monotonic closure). After a client turn the
+server **pauses**: it never auto-sends a follow-up. Only the freelancer can open another round
+(`POST /api/briefs/{id}/negotiation/counter`), and there is deliberately **no turn cap**.
+
+### Deterministic Statement of Work
+
+`sow_generator.py` is pure Python: no LLM, no PDF library, no network. It compiles the brief's JSONB
+record plus the confirmed Q&A log into Markdown with a metadata block, overview, deliverables, scope
+boundaries, timeline, budget, revision/acceptance terms, and the Q&A log. When `force=true` and
+variables remain open, it injects **Assumed Risks & Explicit Exclusions** naming each item and its
+severity. The SHA-256 is computed over the contract body, so identical inputs always produce an
+identical hash. Export uses `window.print()` with a dedicated `@media print` stylesheet, which keeps
+Unicode and currency symbols intact and adds nothing to the serverless bundle.
+
+### pgvector historical risk memory
+
+`brief_embeddings` stores a 768-dimension, L2-normalised Gemini embedding per brief. The model id is
+read from `GEN_MODEL_EMBEDDING` at call time. Embeddings are written when a brief is analyzed, accepted,
+force-accepted, declined or answered — never pre-seeded: a new account starts clean.
+
+`GET /api/briefs/{id}/similar` runs a strictly owner-scoped cosine query
+(`1 - (embedding <=> $1)`) and returns the top three matches at ≥ 0.70, prioritising declined, forced
+and low-health briefs. Every embedding path is fail-open: a missing key, a rate limit or a 5-second
+timeout logs cleanly and sets `memory_status` to `degraded` or `unavailable` without touching the core
+flow. `CREATE EXTENSION IF NOT EXISTS vector` is wrapped in a guarded block, so a database without
+pgvector still applies the rest of the schema.
 
 ## API Surface
 
@@ -341,7 +417,17 @@ Open `http://127.0.0.1:5173`. Vite proxies `/api` to port `8000`, so no CORS or 
 | `POST` | `/api/projects/{id}/decline` | Archive without destroying |
 | `GET` | `/api/projects/{id}/missing-details` | Public read-only view of the missing variables (no auth) |
 | `GET` | `/api/public/{token}` | Client-facing brief and open questions (no auth) |
-| `POST` | `/api/public/{token}/answers` | Submit client answers (no auth) |
+| `POST` | `/api/public/{token}/answers` | Submit client answers (legacy path, still supported) |
+| `GET` | `/api/briefs/{id}` | Brief + persisted turns + similar past briefs + SOW version |
+| `GET` | `/api/briefs/{id}/similar` | Owner-scoped cosine search over past briefs (≥ 0.70) |
+| `POST` | `/api/briefs/{id}/sow` | Compile a SOW; 409 with `detail.blocking` unless `force: true` |
+| `GET` | `/api/briefs/{id}/sow/latest` | Latest SOW snapshot and its SHA-256 hash |
+| `GET` | `/api/briefs/{id}/negotiation` | Turn history, open items and any pending round |
+| `POST` | `/api/briefs/{id}/negotiation/counter` | Freelancer opens another round on the same link |
+| `GET` | `/api/qa/{token}` | Client portal state: questions, persisted turns, pending round (no auth) |
+| `POST` | `/api/qa/{token}/preview` | Deterministic, read-only score projection (no auth) |
+| `POST` | `/api/qa/{token}` | One client turn: anchored delta review, persisted, then pause (no auth) |
+| `GET` | `/api/samples/brief?exclude_id=` | One of five messy briefs; never the excluded id |
 
 ---
 

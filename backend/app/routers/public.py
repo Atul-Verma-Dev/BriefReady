@@ -4,14 +4,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from ..ai import merge_answers_into_brief
 from ..analysis import (
     apply_client_answers,
     build_analysis_view,
-    client_answer_pairs,
     questions_for_client,
 )
 from ..deps import get_repository
+from ..memory import sync_brief_memory
 from ..models import (
     AnswerResult,
     AnswerSubmission,
@@ -144,13 +143,9 @@ async def submit_answers(
     submission = state.get("client_submission") or {}
     submitted_at = str(submission.get("submitted_at"))
 
-    # Fold the new answers into the brief text itself, so the freelancer's Live
-    # Notebook shows the resolved facts rather than only a higher score.
-    merged_brief = await merge_answers_into_brief(
-        record.get("brief_text") or "",
-        client_answer_pairs(record, state),
-    )
-
+    # The original brief stays immutable. Answers live in brief_state and in the
+    # negotiation_turns table, so the Live Notebook hydrates on every refresh
+    # without appending anything to brief_text.
     updated = await repo.update(
         record["id"],
         {
@@ -158,11 +153,47 @@ async def submit_answers(
             "health_score": view["health_score"],
             "client_submitted_at": submitted_at,
             "status": "pending_client",
-            "brief_text": (merged_brief or record.get("brief_text") or "")[:500000],
         },
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="This client link is no longer active.")
+
+    base = state.get("analysis") or {}
+    labels = {
+        str(item.get("id")): str(item.get("label") or "Scope detail")
+        for kind in ("missing", "unclear")
+        for item in base.get(kind, [])
+    }
+    resolved = [
+        {
+            "id": key,
+            "label": labels[key],
+            "commitment": " ".join(str(value).split()).strip(),
+        }
+        for key, value in payload.answers.items()
+        if key in labels and " ".join(str(value).split()).strip()
+    ]
+    await repo.add_turn(
+        record["id"],
+        {
+            "actor": "client",
+            "payload_json": {
+                "reply": " | ".join(
+                    f"{item['label']}: {item['commitment']}" for item in resolved
+                )
+            },
+            "note": None,
+            "score_before": previous_view["health_score"],
+            "score_after": view["health_score"],
+            "score_delta": view["health_score"] - previous_view["health_score"],
+            "delta_items_json": {
+                "resolved": resolved,
+                "still_unclear": [],
+                "concessions": [],
+            },
+        },
+    )
+    await sync_brief_memory(repo, updated)
 
     return AnswerResult(
         health_score=view["health_score"],

@@ -16,6 +16,9 @@ import AnnotatedBriefPanel from "../components/AnnotatedBriefPanel";
 import ScopeThermometer from "../components/ScopeThermometer";
 import AnalysisChecklist from "../components/AnalysisChecklist";
 import RiskUltimatum from "../components/RiskUltimatum";
+import NegotiationTimeline from "../components/NegotiationTimeline";
+import RiskMemoryPanel from "../components/RiskMemoryPanel";
+import SowPanel from "../components/SowPanel";
 import StatusPill from "../components/ui/StatusPill";
 import GlowButton from "../components/ui/GlowButton";
 import ActionModal from "../components/ui/ActionModal";
@@ -147,8 +150,10 @@ export default function Workspace() {
   const [accepting, setAccepting] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [isAcceptWarningOpen, setAcceptWarningOpen] = useState(false);
+  const [isReanalyzeOpen, setReanalyzeOpen] = useState(false);
   const [isDeclineModalOpen, setDeclineModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [sendingCounter, setSendingCounter] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
   const [magicUrl, setMagicUrl] = useState("");
@@ -303,15 +308,20 @@ export default function Workspace() {
     setDirty(true);
   }
 
+  // Re-analyze always reads the original brief text. Client replies live in
+  // negotiation_turns, so they are never erased and never fed back into the
+  // parse. No native browser dialog: the app asks in its own dark modal.
+  function requestAnalyze() {
+    if (analyzing || autoAnalyzing) return;
+    if (project?.analysis) {
+      setReanalyzeOpen(true);
+      return;
+    }
+    analyze();
+  }
+
   async function analyze() {
     if (analyzing || autoAnalyzing) return;
-    const answered = project?.analysis?.newly_confirmed?.length || 0;
-    if (answered > 0) {
-      const confirmed = window.confirm(
-        "Re-parsing replaces the current extraction and removes the client's answers. Continue?"
-      );
-      if (!confirmed) return;
-    }
     setAnalyzing(true);
     try {
       const started = performance.now();
@@ -443,6 +453,31 @@ export default function Workspace() {
     setDeclineModalOpen(true);
   }
 
+  // The freelancer alone opens the next negotiation round. Nothing is auto-sent.
+  async function sendFollowUp(payload) {
+    if (sendingCounter) return false;
+    setSendingCounter(true);
+    try {
+      const updated = await api.sendCounterRound(id, payload);
+      applyProject(updated);
+      toast({
+        title: "Follow-up round sent",
+        description: "The client link now shows your question. Answers update this workspace.",
+        type: "success",
+      });
+      return true;
+    } catch (requestError) {
+      toast({
+        title: "Could not send the follow-up",
+        description: requestError.message,
+        type: "error",
+      });
+      return false;
+    } finally {
+      setSendingCounter(false);
+    }
+  }
+
   async function declineBrief() {
     setDeclining(true);
     try {
@@ -531,7 +566,7 @@ export default function Workspace() {
             size="sm"
             icon={parsing ? undefined : Sparkles}
             loading={parsing}
-            onClick={analyze}
+            onClick={requestAnalyze}
             disabled={loading || !project}
           >
             <span className="hidden sm:inline">
@@ -599,6 +634,30 @@ export default function Workspace() {
                     />
                   </div>
                   <div className="shrink-0">
+                    <SowPanel
+                      project={project}
+                      onGenerated={() => fetchProject({ silent: true })}
+                    />
+                  </div>
+                  <div className="shrink-0">
+                    <NegotiationTimeline
+                      turns={project.turns || []}
+                      openItems={[
+                        ...(project.analysis?.missing || []),
+                        ...(project.analysis?.unclear || []),
+                      ]}
+                      onSendFollowUp={sendFollowUp}
+                      sending={sendingCounter}
+                      disabled={!project.analysis || project.status === "accepted"}
+                    />
+                  </div>
+                  <div className="shrink-0">
+                    <RiskMemoryPanel
+                      matches={project.similar_risks || []}
+                      memoryStatus={project.memory_status || "unavailable"}
+                    />
+                  </div>
+                  <div className="shrink-0">
                     <AnalysisChecklist analysis={project.analysis} />
                   </div>
                 </>
@@ -626,6 +685,42 @@ export default function Workspace() {
         cancelLabel="Keep working"
         loading={accepting}
       />
+
+      <ActionModal
+        open={isReanalyzeOpen}
+        onClose={() => setReanalyzeOpen(false)}
+        onConfirm={() => {
+          setReanalyzeOpen(false);
+          analyze();
+        }}
+        icon={RefreshCw}
+        tone="neutral"
+        eyebrow="Refresh extraction"
+        title="Re-analyze this brief?"
+        description="Re-analyze refreshes the initial brief extraction from the original brief text. Your persisted client replies remain saved in the notebook and negotiation log."
+        confirmLabel="Re-analyze"
+        cancelLabel="Keep current"
+        loading={analyzing}
+      >
+        <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-center">
+          <div>
+            <p className="num text-[15px] font-semibold text-white">
+              {(project?.turns || []).filter((turn) => turn.actor === "client").length}
+            </p>
+            <p className="mt-0.5 text-[8.5px] uppercase tracking-[0.1em] text-ink-400">
+              client replies kept
+            </p>
+          </div>
+          <div>
+            <p className="num text-[15px] font-semibold text-white">
+              {project?.analysis?.confirmed?.length || 0}
+            </p>
+            <p className="mt-0.5 text-[8.5px] uppercase tracking-[0.1em] text-ink-400">
+              confirmed facts now
+            </p>
+          </div>
+        </div>
+      </ActionModal>
 
       <ActionModal
         open={isDeclineModalOpen}

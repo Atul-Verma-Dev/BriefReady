@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .db import build_repository
-from .routers import auth, projects, public
+from .routers import auth, briefs, projects, public, qa, samples
 from .telemetry import telemetry_snapshot
 
 logging.basicConfig(
@@ -94,6 +94,9 @@ async def health(request: Request) -> dict:
         "database": getattr(request.app.state, "repo_kind", "unknown"),
         "groq_configured": bool(settings.groq_api_key),
         "groq_model": settings.groq_model,
+        "gemini_model": settings.gemini_model,
+        "embedding_model": settings.embedding_model,
+        "risk_memory": "configured" if (settings.gemini_api_key and settings.embedding_model) else "unavailable",
         "otp_mode": "brevo" if settings.brevo_api_key else "mock",
         "seed_demo": settings.seed_demo,
     }
@@ -101,6 +104,9 @@ async def health(request: Request) -> dict:
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
+app.include_router(briefs.router, prefix="/api/briefs", tags=["briefs"])
+app.include_router(qa.router, prefix="/api/qa", tags=["client Q&A"])
+app.include_router(samples.router, prefix="/api/samples", tags=["samples"])
 app.include_router(public.router, prefix="/api/public", tags=["client Q&A"])
 app.include_router(
     public.details_router, prefix="/api/projects", tags=["client Q&A"]

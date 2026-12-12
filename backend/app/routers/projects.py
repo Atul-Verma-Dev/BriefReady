@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from ..ai import analyze_brief
 from ..analysis import build_analysis_view, serialize_project, utc_iso
+from ..brief_context import build_brief_context
 from ..deps import get_repository, get_session_id
+from ..memory import sync_brief_memory
 from ..models import AnalyzeRequest, ProjectCreate, ProjectList, ProjectOut, ProjectUpdate
 from ..seed import build_demo_projects
 
@@ -29,6 +32,15 @@ async def _owned(repo, project_id: str, session_id: str) -> dict:
     if str(record.get("session_id")) != session_id and not (owner and email and owner == email):
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
     return record
+
+
+async def _out(repo, record: dict | None) -> ProjectOut:
+    """One response shape for every single-brief endpoint, with live context."""
+    if not record:
+        raise HTTPException(status_code=404, detail="Brief not found in this session.")
+    payload = serialize_project(record)
+    payload.update(await build_brief_context(repo, record))
+    return ProjectOut(**payload)
 
 
 @router.get("", response_model=ProjectList)
@@ -85,7 +97,7 @@ async def create_project(
         "updated_at": now,
     }
     created = await repo.create(record)
-    return ProjectOut(**serialize_project(created))
+    return await _out(repo, created)
 
 
 @router.get("/{project_id}", response_model=ProjectOut)
@@ -95,7 +107,7 @@ async def get_project(
     repo=Depends(get_repository),
 ) -> ProjectOut:
     record = await _owned(repo, project_id, session_id)
-    return ProjectOut(**serialize_project(record))
+    return await _out(repo, record)
 
 
 @router.patch("/{project_id}", response_model=ProjectOut)
@@ -108,7 +120,7 @@ async def update_project(
     record = await _owned(repo, project_id, session_id)
     fields = payload.model_dump(exclude_unset=True, exclude_none=True)
     if not fields:
-        return ProjectOut(**serialize_project(record))
+        return await _out(repo, record)
 
     if fields.get("status") == "accepted" and record.get("status") != "accepted":
         view = build_analysis_view(record)
@@ -128,7 +140,11 @@ async def update_project(
     updated = await repo.update(project_id, fields)
     if updated is None:
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
-    return ProjectOut(**serialize_project(updated))
+    if fields.get("status"):
+        # Only a status change changes the outcome label. Autosave PATCHes the
+        # draft text constantly and must never trigger an embedding call.
+        await sync_brief_memory(repo, updated)
+    return await _out(repo, updated)
 
 
 @router.delete("/{project_id}", status_code=204)
@@ -191,6 +207,7 @@ async def analyze_project(
             view["original_latency"] = original
             # Never expose the cache read time as the analysis latency.
             view["latency_ms"] = original
+        payload.update(await build_brief_context(repo, record))
         return ProjectOut(**payload)
 
     try:
@@ -207,15 +224,38 @@ async def analyze_project(
             detail="The extraction engine is unavailable. Try again in a moment.",
         ) from exc
 
+    # Re-analysis reads the brief text only. Client replies are never appended to
+    # the parse, so the model cannot mine its own answers for new questions. The
+    # replies live in negotiation_turns (a separate table, never touched here) and
+    # the negotiation memory below is carried over, so nothing is erased.
     state = {
         "analysis": analysis,
         # The exact text this analysis came from, so a later edit is never mistaken
         # for "nothing changed" once autosave has updated brief_text.
         "analyzed_text": brief,
-        # Answers survive a re-analysis instead of being silently discarded.
         "client_answers": previous_state.get("client_answers") or {},
         "client_submission": previous_state.get("client_submission"),
+        "concessions": previous_state.get("concessions") or [],
+        "negotiation": previous_state.get("negotiation"),
+        "sow": previous_state.get("sow"),
     }
+    # Demotions describe a base-extraction variable by label. Ids are positional,
+    # so they are re-linked to the fresh extraction instead of reusing a stale id.
+    fresh_confirmed = {
+        str(item.get("label") or "").strip().lower(): str(item.get("id"))
+        for item in analysis.get("confirmed") or []
+        if str(item.get("label") or "").strip()
+    }
+    demoted: dict[str, Any] = {}
+    for entry in (previous_state.get("demoted") or {}).values():
+        if not isinstance(entry, dict):
+            continue
+        label = str(entry.get("label") or "").strip().lower()
+        new_id = fresh_confirmed.get(label)
+        if new_id:
+            demoted[new_id] = {**entry, "id": new_id}
+    if demoted:
+        state["demoted"] = demoted
     updated = await repo.update(
         project_id,
         {
@@ -231,7 +271,10 @@ async def analyze_project(
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
-    return ProjectOut(**serialize_project(updated))
+    # Index the fresh extraction once. Fail-open: a missing key or a slow
+    # embedding API never blocks the analysis response.
+    await sync_brief_memory(repo, updated)
+    return await _out(repo, updated)
 
 
 @router.post("/{project_id}/share", response_model=ProjectOut)
@@ -256,7 +299,7 @@ async def share_project(
     updated = await repo.update(project_id, {"status": "pending_client"})
     if updated is None:
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
-    return ProjectOut(**serialize_project(updated))
+    return await _out(repo, updated)
 
 
 @router.post("/{project_id}/accept", response_model=ProjectOut)
@@ -268,7 +311,7 @@ async def accept_project(
 ) -> ProjectOut:
     record = await _owned(repo, project_id, session_id)
     if record.get("status") == "accepted":
-        return ProjectOut(**serialize_project(record))
+        return await _out(repo, record)
 
     view = build_analysis_view(record)
     if not view:
@@ -289,10 +332,18 @@ async def accept_project(
                 detail="Scope health must be at least 68 before the scope can be accepted.",
             )
 
-    updated = await repo.update(project_id, {"status": "accepted"})
+    # Record the override so historical risk memory can label the outcome
+    # "forced" without adding a column.
+    state = dict(record.get("brief_state") or {})
+    if force:
+        state["forced_override"] = True
+        state["forced_at"] = utc_iso()
+
+    updated = await repo.update(project_id, {"status": "accepted", "brief_state": state})
     if updated is None:
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
-    return ProjectOut(**serialize_project(updated))
+    await sync_brief_memory(repo, updated)
+    return await _out(repo, updated)
 
 
 @router.post("/{project_id}/decline", response_model=ProjectOut)
@@ -304,9 +355,10 @@ async def decline_project(
     """Archive a brief without destroying it: status only, the notebook stays intact."""
     record = await _owned(repo, project_id, session_id)
     if record.get("status") == "declined":
-        return ProjectOut(**serialize_project(record))
+        return await _out(repo, record)
 
     updated = await repo.update(project_id, {"status": "declined"})
     if updated is None:
         raise HTTPException(status_code=404, detail="Brief not found in this session.")
-    return ProjectOut(**serialize_project(updated))
+    await sync_brief_memory(repo, updated)
+    return await _out(repo, updated)

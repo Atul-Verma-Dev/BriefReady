@@ -73,6 +73,12 @@ async def verify_otp(
     # Merge, never replace: the anonymous session's briefs join the account and the
     # account's existing history stays intact (the read path unions both).
     claimed = await repo.claim_email(session_id, email)
+    # Risk memory follows the identity: embeddings indexed while the workspace was
+    # anonymous belong to this verified account from now on.
+    try:
+        await repo.reassign_embeddings(session_id, email.strip().lower())
+    except Exception as exc:  # noqa: BLE001 - vector memory is never required to sign in
+        logger.warning("Could not move risk memory to %s: %s", email, exc)
     merged = await repo.list_for_workspace(session_id, email)
     logger.info(
         "Session %s claimed by %s (%s newly merged, %s total)",

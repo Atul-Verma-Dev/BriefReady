@@ -42,10 +42,23 @@ def _to_dt(value: Any) -> datetime | None:
         return utcnow()
 
 
+def _cosine(left: list[float], right: list[float]) -> float:
+    """Cosine similarity for the in-memory repository (pgvector does this in SQL)."""
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = sum(a * a for a in left) ** 0.5
+    right_norm = sum(b * b for b in right) ** 0.5
+    if not left_norm or not right_norm:
+        return 0.0
+    return dot / (left_norm * right_norm)
+
+
 class MemoryRepository:
     """Perfect for demos and tests: identical contract, zero infrastructure."""
 
     kind = "memory"
+    vectors_enabled = True
 
     def __init__(self) -> None:
         self._records: dict[str, dict[str, Any]] = {}
@@ -54,6 +67,9 @@ class MemoryRepository:
         self._accounts: dict[str, str] = {}
         self._session_emails: dict[str, str] = {}
         self._otps: dict[str, dict[str, Any]] = {}
+        self._turns: dict[str, list[dict[str, Any]]] = {}
+        self._sows: dict[str, list[dict[str, Any]]] = {}
+        self._embeddings: dict[str, dict[str, Any]] = {}
 
     async def connect(self) -> None:
         return None
@@ -220,6 +236,105 @@ class MemoryRepository:
     async def clear_otp(self, email: str) -> None:
         self._otps.pop(str(email), None)
 
+    # ── Negotiation turns ────────────────────────────────────────────────────
+
+    async def list_turns(self, brief_id: str) -> list[dict[str, Any]]:
+        rows = self._turns.get(str(brief_id), [])
+        return deepcopy(sorted(rows, key=lambda row: int(row.get("turn_number") or 0)))
+
+    async def add_turn(self, brief_id: str, turn: dict[str, Any]) -> dict[str, Any]:
+        rows = self._turns.setdefault(str(brief_id), [])
+        number = max((int(row.get("turn_number") or 0) for row in rows), default=0) + 1
+        row = {
+            "id": len(rows) + 1,
+            "brief_id": str(brief_id),
+            "turn_number": number,
+            "actor": str(turn.get("actor") or "client"),
+            "payload_json": deepcopy(turn.get("payload_json") or {}),
+            "note": turn.get("note"),
+            "score_before": turn.get("score_before"),
+            "score_after": turn.get("score_after"),
+            "score_delta": turn.get("score_delta"),
+            "delta_items_json": deepcopy(turn.get("delta_items_json") or {}),
+            "created_at": iso(utcnow()),
+        }
+        rows.append(row)
+        return deepcopy(row)
+
+    # ── Statement of Work snapshots ──────────────────────────────────────────
+
+    async def save_sow(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        rows = self._sows.setdefault(str(snapshot["brief_id"]), [])
+        row = {**deepcopy(snapshot), "id": len(rows) + 1, "created_at": iso(utcnow())}
+        row.setdefault("unresolved_risks", [])
+        rows.append(row)
+        return deepcopy(row)
+
+    async def latest_sow(self, brief_id: str) -> dict[str, Any] | None:
+        rows = self._sows.get(str(brief_id), [])
+        if not rows:
+            return None
+        latest = max(rows, key=lambda row: (int(row.get("version") or 0), int(row.get("id") or 0)))
+        return deepcopy(latest)
+
+    # ── Vector risk memory ───────────────────────────────────────────────────
+
+    async def upsert_embedding(self, entry: dict[str, Any]) -> None:
+        self._embeddings[str(entry["brief_id"])] = {
+            **deepcopy(entry),
+            "updated_at": iso(utcnow()),
+        }
+
+    async def has_embedding(self, brief_id: str) -> bool:
+        return str(brief_id) in self._embeddings
+
+    async def reassign_embeddings(self, old_owner: str, new_owner: str) -> int:
+        """A claimed workspace keeps its history: move rows to the verified email."""
+        count = 0
+        for entry in self._embeddings.values():
+            if str(entry.get("owner_id")) == str(old_owner):
+                entry["owner_id"] = str(new_owner)
+                count += 1
+        return count
+
+    async def similar_briefs(
+        self,
+        owner_id: str,
+        brief_id: str,
+        limit: int = 3,
+        min_similarity: float = 0.70,
+    ) -> list[dict[str, Any]]:
+        base = self._embeddings.get(str(brief_id))
+        if not base:
+            return []
+        rows: list[dict[str, Any]] = []
+        for key, entry in self._embeddings.items():
+            if key == str(brief_id) or str(entry.get("owner_id")) != str(owner_id):
+                continue
+            similarity = _cosine(base.get("embedding") or [], entry.get("embedding") or [])
+            if similarity < min_similarity:
+                continue
+            rows.append(
+                {
+                    "brief_id": key,
+                    "brief_title": entry.get("brief_title"),
+                    "outcome_status": entry.get("outcome_status"),
+                    "risk_score": entry.get("risk_score"),
+                    "risk_pillars": deepcopy(entry.get("risk_pillars") or {}),
+                    "similarity": similarity,
+                }
+            )
+        def priority(row: dict[str, Any]) -> int:
+            # Declined and forced briefs are the most valuable lessons.
+            if str(row.get("outcome_status")) in {"declined", "forced"}:
+                return 0
+            if int(row.get("risk_score") or 100) < 68:
+                return 1
+            return 2
+
+        rows.sort(key=lambda row: (priority(row), -float(row.get("similarity") or 0.0)))
+        return deepcopy(rows[:limit])
+
     async def record_analysis_event(self, event: dict[str, Any]) -> None:
         self._events.insert(0, deepcopy(event))
         del self._events[5000:]
@@ -239,6 +354,7 @@ class PostgresRepository:
     def __init__(self, dsn: str) -> None:
         self.dsn = dsn
         self.pool: Any = None
+        self.vectors_enabled = True
 
     async def connect(self) -> None:
         if asyncpg is None:
@@ -284,6 +400,18 @@ class PostgresRepository:
         schema = SCHEMA_PATH.read_text(encoding="utf-8")
         async with self.pool.acquire() as connection:
             await connection.execute(schema)
+            try:
+                self.vectors_enabled = bool(
+                    await connection.fetchval(
+                        "SELECT count(*) FROM pg_extension WHERE extname = 'vector'"
+                    )
+                )
+            except Exception:  # noqa: BLE001 - never block startup on a capability check
+                self.vectors_enabled = True
+        if not self.vectors_enabled:
+            logger.warning(
+                "pgvector is not installed: historical risk memory is unavailable."
+            )
 
     @staticmethod
     def _row_to_record(row: Any) -> dict[str, Any]:
@@ -583,6 +711,219 @@ class PostgresRepository:
     async def clear_otp(self, email: str) -> None:
         async with self.pool.acquire() as connection:
             await connection.execute("DELETE FROM otp_codes WHERE email = $1", str(email))
+
+    # ── Negotiation turns ────────────────────────────────────────────────────
+
+    @staticmethod
+    def _row_to_turn(row: Any) -> dict[str, Any]:
+        data = dict(row)
+        data["brief_id"] = str(data.get("brief_id"))
+        for key in ("payload_json", "delta_items_json"):
+            value = data.get(key)
+            if isinstance(value, str):
+                try:
+                    data[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    data[key] = {}
+            elif value is None:
+                data[key] = {}
+        data["created_at"] = iso(data.get("created_at"))
+        return data
+
+    async def list_turns(self, brief_id: str) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT * FROM negotiation_turns
+                WHERE brief_id = $1
+                ORDER BY turn_number ASC, id ASC
+                """,
+                UUID(str(brief_id)),
+            )
+        return [self._row_to_turn(row) for row in rows]
+
+    async def add_turn(self, brief_id: str, turn: dict[str, Any]) -> dict[str, Any]:
+        async with self.pool.acquire() as connection:
+            row = await connection.fetchrow(
+                """
+                INSERT INTO negotiation_turns (
+                    brief_id, turn_number, actor, payload_json, note,
+                    score_before, score_after, score_delta, delta_items_json
+                ) VALUES (
+                    $1,
+                    (SELECT COALESCE(MAX(turn_number), 0) + 1
+                       FROM negotiation_turns WHERE brief_id = $1),
+                    $2, $3::jsonb, $4, $5, $6, $7, $8::jsonb
+                )
+                RETURNING *
+                """,
+                UUID(str(brief_id)),
+                str(turn.get("actor") or "client"),
+                json.dumps(turn.get("payload_json") or {}),
+                turn.get("note"),
+                turn.get("score_before"),
+                turn.get("score_after"),
+                turn.get("score_delta"),
+                json.dumps(turn.get("delta_items_json") or {}),
+            )
+        if row is None:
+            raise RuntimeError("The negotiation turn could not be stored.")
+        return self._row_to_turn(row)
+
+    # ── Statement of Work snapshots ──────────────────────────────────────────
+
+    @staticmethod
+    def _row_to_sow(row: Any) -> dict[str, Any]:
+        data = dict(row)
+        data["brief_id"] = str(data.get("brief_id"))
+        risks = data.pop("unresolved_risks_json", []) or []
+        if isinstance(risks, str):
+            try:
+                risks = json.loads(risks)
+            except json.JSONDecodeError:
+                risks = []
+        data["unresolved_risks"] = risks
+        data["markdown"] = data.pop("markdown_content", "")
+        data["created_at"] = iso(data.get("created_at"))
+        return data
+
+    async def save_sow(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        async with self.pool.acquire() as connection:
+            row = await connection.fetchrow(
+                """
+                INSERT INTO sow_snapshots (
+                    brief_id, owner_id, version, scope_health_score,
+                    forced_override, unresolved_risks_json, markdown_content, content_hash
+                ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+                RETURNING *
+                """,
+                UUID(str(snapshot["brief_id"])),
+                str(snapshot["owner_id"]),
+                int(snapshot["version"]),
+                snapshot.get("scope_health_score"),
+                bool(snapshot.get("forced_override")),
+                json.dumps(snapshot.get("unresolved_risks") or []),
+                str(snapshot["markdown"]),
+                str(snapshot["content_hash"]),
+            )
+        if row is None:
+            raise RuntimeError("The SOW snapshot could not be stored.")
+        return self._row_to_sow(row)
+
+    async def latest_sow(self, brief_id: str) -> dict[str, Any] | None:
+        async with self.pool.acquire() as connection:
+            row = await connection.fetchrow(
+                """
+                SELECT * FROM sow_snapshots
+                WHERE brief_id = $1
+                ORDER BY version DESC, id DESC
+                LIMIT 1
+                """,
+                UUID(str(brief_id)),
+            )
+        return self._row_to_sow(row) if row else None
+
+    # ── Vector risk memory ───────────────────────────────────────────────────
+
+    @staticmethod
+    def _vector_literal(values: list[float]) -> str:
+        return "[" + ",".join(f"{float(value):.8f}" for value in values) + "]"
+
+    async def upsert_embedding(self, entry: dict[str, Any]) -> None:
+        async with self.pool.acquire() as connection:
+            await connection.execute(
+                """
+                INSERT INTO brief_embeddings (
+                    brief_id, owner_id, embedding, outcome_status,
+                    risk_score, risk_pillars, brief_title, updated_at
+                ) VALUES ($1, $2, $3::vector, $4, $5, $6::jsonb, $7, now())
+                ON CONFLICT (brief_id) DO UPDATE SET
+                    owner_id = EXCLUDED.owner_id,
+                    embedding = EXCLUDED.embedding,
+                    outcome_status = EXCLUDED.outcome_status,
+                    risk_score = EXCLUDED.risk_score,
+                    risk_pillars = EXCLUDED.risk_pillars,
+                    brief_title = EXCLUDED.brief_title,
+                    updated_at = now()
+                """,
+                UUID(str(entry["brief_id"])),
+                str(entry["owner_id"]),
+                self._vector_literal(entry["embedding"]),
+                str(entry.get("outcome_status") or "open"),
+                entry.get("risk_score"),
+                json.dumps(entry.get("risk_pillars") or {}),
+                entry.get("brief_title"),
+            )
+
+    async def has_embedding(self, brief_id: str) -> bool:
+        async with self.pool.acquire() as connection:
+            found = await connection.fetchval(
+                "SELECT 1 FROM brief_embeddings WHERE brief_id = $1",
+                UUID(str(brief_id)),
+            )
+        return bool(found)
+
+    async def reassign_embeddings(self, old_owner: str, new_owner: str) -> int:
+        """A claimed workspace keeps its history: move rows to the verified email."""
+        async with self.pool.acquire() as connection:
+            result = await connection.execute(
+                """
+                UPDATE brief_embeddings
+                   SET owner_id = $2, updated_at = now()
+                 WHERE owner_id = $1
+                """,
+                str(old_owner),
+                str(new_owner),
+            )
+        try:
+            return int(str(result).split()[-1])
+        except (ValueError, IndexError):
+            return 0
+
+    async def similar_briefs(
+        self,
+        owner_id: str,
+        brief_id: str,
+        limit: int = 3,
+        min_similarity: float = 0.70,
+    ) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT b.brief_id, b.brief_title, b.outcome_status, b.risk_score,
+                       b.risk_pillars, (1 - (b.embedding <=> e.embedding)) AS similarity
+                FROM brief_embeddings b
+                JOIN brief_embeddings e ON e.brief_id = $1
+                WHERE b.owner_id = $2
+                  AND b.brief_id <> $1
+                  AND (1 - (b.embedding <=> e.embedding)) >= $3
+                ORDER BY (
+                    CASE
+                        WHEN b.outcome_status IN ('declined', 'forced') THEN 0
+                        WHEN COALESCE(b.risk_score, 100) < 68 THEN 1
+                        ELSE 2
+                    END
+                ) ASC, (b.embedding <=> e.embedding) ASC
+                LIMIT $4
+                """,
+                UUID(str(brief_id)),
+                str(owner_id),
+                float(min_similarity),
+                int(limit),
+            )
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            data = dict(row)
+            pillars = data.get("risk_pillars")
+            if isinstance(pillars, str):
+                try:
+                    pillars = json.loads(pillars)
+                except json.JSONDecodeError:
+                    pillars = {}
+            data["risk_pillars"] = pillars or {}
+            data["brief_id"] = str(data.get("brief_id"))
+            results.append(data)
+        return results
 
     async def record_analysis_event(self, event: dict[str, Any]) -> None:
         async with self.pool.acquire() as connection:
