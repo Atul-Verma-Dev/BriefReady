@@ -288,6 +288,7 @@ class ProjectOut(BaseModel):
     question_count: int = 0
     answered_count: int = 0
     client_submitted_at: str | None = None
+    last_opened_at: str | None = None
     created_at: str
     updated_at: str
     # Round 3 additions. All defaulted, so every existing client keeps working.

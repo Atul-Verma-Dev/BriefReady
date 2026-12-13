@@ -14,12 +14,16 @@ CREATE TABLE IF NOT EXISTS projects (
     health_score        INTEGER,
     brief_state         JSONB NOT NULL DEFAULT '{}'::jsonb,
     client_submitted_at TIMESTAMPTZ,
+    last_opened_at      TIMESTAMPTZ,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Idempotent upgrade for sessions created before display names existed.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS freelancer_name TEXT;
+
+-- Idempotent upgrade for briefs created before "recently opened" sync existed.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS last_opened_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_projects_session ON projects (session_id);
 CREATE INDEX IF NOT EXISTS idx_projects_token ON projects (client_token);

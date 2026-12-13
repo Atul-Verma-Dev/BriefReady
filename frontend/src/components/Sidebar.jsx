@@ -27,6 +27,7 @@ const NAV = [
 
 export default function Sidebar({
   projects = [],
+  recentProjects = [],
   mobileOpen = false,
   onClose,
   onNewBrief,
@@ -39,9 +40,10 @@ export default function Sidebar({
 }) {
   const navigate = useNavigate();
   const { signOut } = useAuth();
-  const activeProjects = projects
-    .filter((project) => project.status !== "accepted" && project.status !== "declined")
-    .slice(0, 6);
+  // Client Q&A links are only useful while a brief is still open.
+  const openLinkProjects = projects.filter(
+    (project) => project.status === "drafting" || project.status === "pending_client"
+  );
 
   function handleNav(id) {
     if (id === "overview") onOverview?.();
@@ -109,9 +111,9 @@ export default function Sidebar({
                   )}
                 />
                 {item.label}
-                {item.id === "links" && projects.length > 0 && (
+                {item.id === "links" && openLinkProjects.length > 0 && (
                   <span className="ml-auto rounded-md bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] text-ink-300">
-                    {projects.length}
+                    {openLinkProjects.length}
                   </span>
                 )}
               </button>
@@ -122,21 +124,21 @@ export default function Sidebar({
         <div className="mx-4 my-5 hairline" />
 
         <div className="flex shrink-0 items-center justify-between px-5 pb-2.5">
-          <span className="label-caps">Active briefs</span>
+          <span className="label-caps">Recent briefs</span>
           <span className="rounded-md border border-white/[0.06] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9.5px] text-ink-300">
-            {activeProjects.length}
+            {recentProjects.length}
           </span>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-5">
-          {activeProjects.length === 0 ? (
+          {recentProjects.length === 0 ? (
             <div className="mx-1 mt-1 rounded-xl border border-dashed border-white/[0.08] p-3.5">
               <p className="text-[11.5px] leading-relaxed text-ink-400">
-                No live briefs yet. Paste your next client message to start pricing the risk.
+                No recent briefs yet. Paste your next client message to start pricing the risk.
               </p>
             </div>
           ) : (
-            activeProjects.map((project) => (
+            recentProjects.map((project) => (
               <button
                 key={project.id}
                 type="button"

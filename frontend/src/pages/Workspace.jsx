@@ -29,6 +29,7 @@ import { api } from "../lib/api";
 import { clientQaUrl, isLocalOrigin } from "../lib/clientLink";
 import { cn, copyText, timeAgo } from "../lib/utils";
 import { sessionId, shortSession } from "../lib/session";
+import { markBriefOpened } from "../lib/recentBriefs";
 
 const BRIEF_PLACEHOLDER =
   "Paste the client's email, Slack message or proposal request. Toxic language is highlighted the moment you type — no server roundtrip.";
@@ -231,6 +232,13 @@ export default function Workspace() {
   useEffect(() => {
     fetchProject();
   }, [fetchProject]);
+
+  // Recent briefs: update the local cache at once, sync the DB in the
+  // background. A failed sync stays silent and never blocks the workspace.
+  useEffect(() => {
+    if (!id) return;
+    markBriefOpened(id, email);
+  }, [id, email]);
 
   // Auto-extract a fresh brief the moment a workspace loads with unanalyzed
   // text, so nobody has to find the "Analyze" button before seeing risk.

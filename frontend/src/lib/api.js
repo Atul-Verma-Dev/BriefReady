@@ -3,6 +3,53 @@ import { sessionId } from "./session";
 const RAW_BASE = import.meta.env.VITE_API_URL || "";
 const BASE = RAW_BASE.replace(/\/$/, "");
 
+// Idempotent GETs get two silent retries so a Neon/Vercel cold start never
+// flashes an error banner before the first request has had time to wake up.
+const GET_RETRY_DELAYS_MS = [700, 1500];
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+
+const UNREACHABLE_MESSAGE =
+  "We couldn't connect to the BriefReady server right now — it may be waking up. Please try again in a moment.";
+
+// Kept inside the DEV branch so the production bundle cannot contain it.
+function devHintText() {
+  if (import.meta.env.DEV) {
+    return "Start the FastAPI server on port 8000 and retry.";
+  }
+  return "";
+}
+
+export function isOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+// Local server hints belong to development against a localhost API only.
+export function canShowDevHint() {
+  if (!import.meta.env.DEV) return false;
+  if (!BASE) return true;
+  try {
+    const host = new URL(BASE).hostname;
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+export function connectionErrorCopy() {
+  if (isOffline()) {
+    return {
+      title: "You're offline",
+      copy: "Check your internet connection and retry to load your briefs.",
+      devHint: "",
+    };
+  }
+  return {
+    title: "Unable to reach BriefReady",
+    copy: UNREACHABLE_MESSAGE,
+    devHint: canShowDevHint() ? devHintText() : "",
+  };
+}
+
 export class ApiError extends Error {
   constructor(message, status = 0, details = null, retryAfter = 0, quotaScope = "minute") {
     super(message);
@@ -30,7 +77,7 @@ function normaliseDetail(detail, fallback) {
   return fallback;
 }
 
-async function request(path, options = {}) {
+async function requestOnce(path, options = {}) {
   const {
     method = "GET",
     body,
@@ -92,13 +139,30 @@ async function request(path, options = {}) {
     if (error.name === "AbortError") {
       throw new ApiError("The request took too long. Please try again.", 0);
     }
-    throw new ApiError(
-      "The BriefReady API is unreachable. Start the FastAPI server on port 8000 and retry.",
-      0
-    );
+    const hintText = canShowDevHint() ? devHintText() : "";
+    const hint = hintText ? ` ${hintText}` : "";
+    throw new ApiError(`${UNREACHABLE_MESSAGE}${hint}`, 0);
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener("abort", abortFromOutside);
+  }
+}
+
+async function request(path, options = {}) {
+  // Reads only: a POST must never run twice because of a retry.
+  const retrySafe = (options.method || "GET") === "GET";
+  const delays = retrySafe ? GET_RETRY_DELAYS_MS : [];
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await requestOnce(path, options);
+    } catch (error) {
+      const retryable =
+        error instanceof ApiError && (error.status === 0 || RETRYABLE_STATUSES.has(error.status));
+      if (!retryable || attempt >= delays.length || options.signal?.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      if (options.signal?.aborted) throw error;
+    }
   }
 }
 
@@ -131,6 +195,9 @@ export const api = {
   createProject: (payload) =>
     request("/projects", { method: "POST", body: payload }),
   getProject: (id) => request(`/projects/${id}`),
+  // Background "recently opened" sync. Never retried, never blocking navigation.
+  markProjectOpened: (id) =>
+    request(`/projects/${id}/open`, { method: "POST", timeout: 8000 }),
   updateProject: (id, payload) =>
     request(`/projects/${id}`, { method: "PATCH", body: payload }),
   deleteProject: (id) => request(`/projects/${id}`, { method: "DELETE" }),

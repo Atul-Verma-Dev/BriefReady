@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
@@ -28,10 +28,17 @@ import StatusPill from "../components/ui/StatusPill";
 import GlowButton from "../components/ui/GlowButton";
 import RadialGauge from "../components/ui/RadialGauge";
 import { useAuth } from "../components/AuthProvider";
-import { api } from "../lib/api";
+import { api, connectionErrorCopy } from "../lib/api";
 import { cn, timeAgo } from "../lib/utils";
 import { healthBand, statusMeta } from "../lib/health";
 import { shortSession, sessionId } from "../lib/session";
+import {
+  RECENT_BRIEFS_EVENT,
+  hydrateRecentBriefs,
+  readRecentBriefs,
+  recentOwnerKey,
+  resolveRecentBriefs,
+} from "../lib/recentBriefs";
 import { useAnimatedNumber } from "../hooks/useAnimatedNumber";
 
 const FILTERS = [
@@ -116,6 +123,10 @@ export default function Dashboard() {
   const [linksOpen, setLinksOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [lastSync, setLastSync] = useState(null);
+  // Ordered brief ids (max 8) for the sidebar. Read from the owner-scoped cache
+  // first, then hydrated once from the server payload in canonical order.
+  const [recentIds, setRecentIds] = useState(() => readRecentBriefs(email));
+  const hydratedOwnerRef = useRef(null);
 
   const loadProjects = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -144,6 +155,32 @@ export default function Dashboard() {
       window.removeEventListener("focus", onFocus);
     };
   }, [loadProjects]);
+
+  // Hydrate once per owner from the projects payload. Later polls keep the
+  // cached order, so an optimistic open can never be reordered underneath.
+  useEffect(() => {
+    const owner = recentOwnerKey(email);
+    if (hydratedOwnerRef.current === owner || projects.length === 0) return;
+    hydratedOwnerRef.current = owner;
+    setRecentIds(hydrateRecentBriefs(projects, email));
+  }, [projects, email]);
+
+  // Opening a brief anywhere in the app updates the cache and fires this event.
+  useEffect(() => {
+    const owner = recentOwnerKey(email);
+    const refresh = () => {
+      if (recentOwnerKey(email) !== owner) return;
+      setRecentIds(readRecentBriefs(email));
+    };
+    window.addEventListener(RECENT_BRIEFS_EVENT, refresh);
+    return () => window.removeEventListener(RECENT_BRIEFS_EVENT, refresh);
+  }, [email]);
+
+  // Cached ids always resolve against live projects: deleted briefs drop out.
+  const recentProjects = useMemo(
+    () => resolveRecentBriefs(recentIds, projects),
+    [recentIds, projects]
+  );
 
   async function manualRefresh() {
     setRefreshing(true);
@@ -270,13 +307,9 @@ export default function Dashboard() {
   }, [projects]);
 
   const workspaceLabel = name ? `${name}'s Workspace` : "Freelancer Workspace";
-  const attentionCount =
-    projects.filter(
-      (project) =>
-        project.status !== "declined" &&
-        ((typeof project.health_score === "number" && project.health_score < 68) ||
-          Boolean(project.client_submitted_at))
-    ).length || 0;
+  // The clipboard badge counts live briefs only, like the "Live briefs" metric.
+  const attentionCount = counts.drafting + counts.pending_client;
+  const connection = error ? connectionErrorCopy() : null;
   const portfolioBand = healthBand(metrics.avg);
 
   function scrollToPipeline() {
@@ -287,6 +320,7 @@ export default function Dashboard() {
     <div className="min-h-dvh lg:pl-[278px]">
       <Sidebar
         projects={projects}
+        recentProjects={recentProjects}
         mobileOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         onNewBrief={() => {
@@ -364,19 +398,22 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {error && (
+        {error && connection && (
           <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-accent-amber/20 bg-accent-amber/[0.05] px-4 py-3 sm:flex-row sm:items-center">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent-amber/25 bg-accent-amber/10 text-accent-amber">
               <WifiOff className="h-4 w-4" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-medium text-white">API link is down</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-ink-300">
-                {error} Start FastAPI on port 8000, then retry.
-              </p>
+              <p className="text-[12px] font-medium text-white">{connection.title}</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-ink-300">{connection.copy}</p>
+              {connection.devHint && (
+                <code className="mt-2 inline-block rounded-lg border border-white/[0.07] bg-ink-900/80 px-2.5 py-1.5 font-mono text-[10px] text-ink-300">
+                  {connection.devHint}
+                </code>
+              )}
             </div>
             <GlowButton variant="secondary" size="sm" icon={RefreshCw} loading={refreshing} onClick={manualRefresh}>
-              Retry
+              Retry connection
             </GlowButton>
           </div>
         )}
@@ -515,13 +552,18 @@ export default function Dashboard() {
                       <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-accent-rose/20 bg-accent-rose/[0.06] text-accent-rose">
                         <WifiOff className="h-5 w-5" />
                       </span>
-                      <h3 className="mt-4 text-[16px] font-semibold text-white">No API, no risk math</h3>
+                      <h3 className="mt-4 text-[16px] font-semibold text-white">
+                        {connection?.title || "Unable to reach BriefReady"}
+                      </h3>
                       <p className="mt-1.5 max-w-[330px] text-[11.5px] leading-relaxed text-ink-400">
-                        Start the FastAPI server to load this silent session&apos;s briefs.
+                        {connection?.copy ||
+                          "We couldn't connect to the BriefReady server right now — it may be waking up. Please try again in a moment."}
                       </p>
-                      <code className="mt-3 rounded-lg border border-white/[0.07] bg-ink-900/80 px-3 py-2 font-mono text-[10px] text-ink-300">
-                        cd backend &amp;&amp; uvicorn app.main:app --reload
-                      </code>
+                      {connection?.devHint && (
+                        <code className="mt-3 rounded-lg border border-white/[0.07] bg-ink-900/80 px-3 py-2 font-mono text-[10px] text-ink-300">
+                          {connection.devHint}
+                        </code>
+                      )}
                       <GlowButton variant="secondary" size="sm" icon={RefreshCw} onClick={manualRefresh} className="mt-4">
                         Retry connection
                       </GlowButton>
@@ -776,7 +818,7 @@ export default function Dashboard() {
           </p>
           <div className="flex items-center gap-2 text-[9.5px] text-ink-500">
             <span className={cn("h-1.5 w-1.5 rounded-full", error ? "bg-accent-rose" : "bg-accent-lime")} />
-            {error ? "API offline" : "All systems nominal"}
+            {error ? "Sync paused" : "All systems nominal"}
             {lastSync && <span className="font-mono text-ink-600">· synced {timeAgo(lastSync.toISOString())}</span>}
           </div>
         </div>

@@ -52,7 +52,10 @@ def _dsn_parts(dsn: str) -> tuple[str, dict]:
     query = parse_qs(parts.query)
     sslmode = (query.get("sslmode") or [None])[0]
     clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
-    kwargs: dict = {}
+    kwargs: dict = {
+        # PgBouncer (Neon -pooler) invalidates cached plans after a schema change.
+        "statement_cache_size": 0,
+    }
     if sslmode == "disable":
         kwargs["ssl"] = False
     elif parts.hostname not in {"localhost", "127.0.0.1", "::1", ""}:

@@ -135,6 +135,15 @@ class MemoryRepository:
         record["updated_at"] = iso(utcnow())
         return deepcopy(record)
 
+    async def touch_opened(self, project_id: str) -> dict[str, Any] | None:
+        """Mark a brief as opened. Only this field changes, never updated_at."""
+        record = self._records.get(str(project_id))
+        if record is None:
+            return None
+        stamp = iso(utcnow())
+        record["last_opened_at"] = stamp
+        return {"id": str(project_id), "last_opened_at": stamp}
+
     async def delete(self, project_id: str) -> bool:
         return self._records.pop(str(project_id), None) is not None
 
@@ -380,11 +389,17 @@ class PostgresRepository:
 
         self.pool = await asyncpg.create_pool(
             dsn=clean_dsn,
-                            # Serverless: every concurrent Vercel instance keeps its own pool,
-                # so a small ceiling is what keeps Neon under its connection limit.
-                min_size=1,
-                max_size=3,
+            # Neon's -pooler endpoint runs PgBouncer in transaction mode. A cached
+            # statement plan dies after an ALTER TABLE (InvalidCachedStatementError),
+            # so asyncpg must use unnamed statements here.
+            statement_cache_size=0,
+            # Serverless: every concurrent Vercel instance keeps its own pool,
+            # so a small ceiling is what keeps Neon under its connection limit.
+            min_size=1,
+            max_size=3,
             command_timeout=30,
+            # A waking Neon instance needs 1-3s; 15s gives it room without hanging.
+            timeout=15,
             **kwargs,
         )
         logger.info("Connected to PostgreSQL at %s", host or "local host")
@@ -427,7 +442,7 @@ class PostgresRepository:
                 record["brief_state"] = {}
         elif state is None:
             record["brief_state"] = {}
-        for key in ("client_submitted_at", "created_at", "updated_at"):
+        for key in ("client_submitted_at", "last_opened_at", "created_at", "updated_at"):
             record[key] = iso(record.get(key))
         return record
 
@@ -444,9 +459,14 @@ class PostgresRepository:
     ) -> list[dict[str, Any]]:
         """This session's briefs plus every brief already owned by the email."""
         async with self.pool.acquire() as connection:
+            # One parameterized query, explicit columns: no N+1 and no joins to
+            # sow_snapshots or brief_embeddings during a dashboard listing.
             rows = await connection.fetch(
                 """
-                SELECT * FROM projects
+                SELECT id, session_id, client_token, freelancer_email, title,
+                       client_name, status, brief_text, health_score, brief_state,
+                       client_submitted_at, last_opened_at, created_at, updated_at
+                FROM projects
                 WHERE session_id = $1
                    OR lower(freelancer_email) = lower($2)
                 ORDER BY updated_at DESC
@@ -477,11 +497,11 @@ class PostgresRepository:
                 INSERT INTO projects (
                     id, session_id, freelancer_email, title, client_name, status,
                     client_token, brief_text, health_score, brief_state,
-                    client_submitted_at, created_at, updated_at
+                    client_submitted_at, last_opened_at, created_at, updated_at
                 ) VALUES (
                     $1, $2, $3, $4, $5, $6,
                     $7, $8, $9, $10::jsonb,
-                    $11::timestamptz, $12::timestamptz, $13::timestamptz
+                    $11::timestamptz, $12::timestamptz, $13::timestamptz, $14::timestamptz
                 )
                 """,
                 UUID(str(record["id"])),
@@ -495,6 +515,7 @@ class PostgresRepository:
                 record.get("health_score"),
                 json.dumps(record.get("brief_state") or {}),
                 _to_dt(record.get("client_submitted_at")),
+                _to_dt(record.get("last_opened_at")),
                 _to_dt(record.get("created_at")) or utcnow(),
                 _to_dt(record.get("updated_at")) or utcnow(),
             )
@@ -539,6 +560,17 @@ class PostgresRepository:
         async with self.pool.acquire() as connection:
             row = await connection.fetchrow(query, *values, UUID(project_id))
         return self._row_to_record(row) if row else None
+
+    async def touch_opened(self, project_id: str) -> dict[str, Any] | None:
+        """One fast parameterized update: no brief_state rewrite, no updated_at."""
+        async with self.pool.acquire() as connection:
+            stamp = await connection.fetchval(
+                "UPDATE projects SET last_opened_at = now() WHERE id = $1 RETURNING last_opened_at",
+                UUID(str(project_id)),
+            )
+        if stamp is None:
+            return None
+        return {"id": str(project_id), "last_opened_at": iso(stamp)}
 
     async def delete(self, project_id: str) -> bool:
         async with self.pool.acquire() as connection:

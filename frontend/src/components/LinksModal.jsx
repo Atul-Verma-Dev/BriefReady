@@ -16,6 +16,10 @@ export default function LinksModal({ open, onClose, projects = [] }) {
   const timers = useRef(new Map());
   const origin = publicOrigin;
   const localOnly = isLocalOrigin();
+  // Only open briefs can accept client answers; closed briefs are noise here.
+  const openProjects = projects.filter(
+    (project) => project.status === "drafting" || project.status === "pending_client"
+  );
 
   useEffect(
     () => () => {
@@ -50,9 +54,14 @@ export default function LinksModal({ open, onClose, projects = [] }) {
             <Link2 className="h-4 w-4" />
           </span>
           <div>
-            <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-white">Client magic links</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-white">Client magic links</h2>
+              <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9px] text-ink-300">
+                {openProjects.length} active
+              </span>
+            </div>
             <p className="mt-1 text-[12px] leading-relaxed text-ink-300">
-              Every brief has a private client-facing portal. No login, no app — just the questions.
+              Every open brief has a private client-facing portal. No login, no app — just the questions.
             </p>
           </div>
         </div>
@@ -70,15 +79,21 @@ export default function LinksModal({ open, onClose, projects = [] }) {
         )}
 
         <div className="space-y-2">
-          {projects.length === 0 && (
+          {openProjects.length === 0 && (
             <div className="rounded-2xl border border-dashed border-white/[0.09] px-4 py-10 text-center">
               <Link2 className="mx-auto h-5 w-5 text-ink-500" />
-              <p className="mt-3 text-[12.5px] text-ink-300">No briefs in this session yet.</p>
-              <p className="mt-1 text-[11px] text-ink-500">Create a brief, parse it, then generate its link.</p>
+              <p className="mt-3 text-[12.5px] text-ink-300">
+                No active client Q&amp;A links — all current briefs are finalized or none have been created yet.
+              </p>
+              <p className="mt-1 text-[11px] text-ink-500">
+                {projects.length > 0
+                  ? "Reopen a brief to send its link again."
+                  : "Create a brief, parse it, then generate its link."}
+              </p>
             </div>
           )}
 
-          {projects.map((project) => {
+          {openProjects.map((project) => {
             const ready = Boolean(project.analysis && project.question_count > 0);
             const url = clientQaUrl(project.client_token);
             const bandHealth =

@@ -22,7 +22,7 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 # Fail-fast budget for the Groq request. Without this the request inherited a
 # 60s/30s read timeout, so a stalled network left the user on a spinner for
 # ~30s before the Gemini fallback was even attempted.
-GROQ_TIMEOUT_SECONDS = 5.0
+GROQ_TIMEOUT_SECONDS = 7.0
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 SYSTEM_PROMPT = """You are a strict data extraction engine. Output ONLY valid JSON matching the schema. No markdown formatting, no prose.
@@ -517,9 +517,17 @@ async def _gemini_extract(
     last_error: Exception | None = None
     validation_failures = 0
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
+    # A cold TLS handshake can be slow; 30s total still fits Vercel's 60s budget.
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
         for attempt in range(2):
-            content = await _post_gemini(client, model, brief)
+            try:
+                content = await _post_gemini(client, model, brief)
+            except httpx.TimeoutException:
+                raise
+            except httpx.TransportError as exc:
+                # One clean retry for a transient connect/reset, never for a timeout.
+                logger.warning("Gemini transport error, retrying once: %s", exc)
+                content = await _post_gemini(client, model, brief)
             try:
                 extraction = AIExtraction.model_validate(_extract_json(content))
                 return extraction, model, validation_failures

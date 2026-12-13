@@ -7,10 +7,13 @@ import { TextAreaField, TextField } from "./ui/Field";
 import { api } from "../lib/api";
 import { cn } from "../lib/utils";
 import { readSeenSampleIds, rememberSampleId } from "../lib/sampleBrief";
+import { markBriefOpened } from "../lib/recentBriefs";
+import { useAuth } from "./AuthProvider";
 import { useToast } from "./Toast";
 
 export default function NewBriefModal({ open, onClose }) {
   const navigate = useNavigate();
+  const { email } = useAuth();
   const { toast } = useToast();
   const [title, setTitle] = useState("");
   const [clientName, setClientName] = useState("");
@@ -54,6 +57,8 @@ export default function NewBriefModal({ open, onClose }) {
           : "Paste the client message, then run the extraction.",
         type: "success",
       });
+      // A brand-new brief is the most recent one on this device and every other.
+      markBriefOpened(project.id, email);
       onClose?.();
       navigate(`/workspace/${project.id}`);
     } catch (requestError) {

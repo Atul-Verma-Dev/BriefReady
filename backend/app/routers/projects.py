@@ -94,6 +94,8 @@ async def create_project(
         "health_score": None,
         "brief_state": {},
         "client_submitted_at": None,
+        # A new brief is the most recent one on every device at once.
+        "last_opened_at": now,
         "created_at": now,
         "updated_at": now,
     }
@@ -109,6 +111,20 @@ async def get_project(
 ) -> ProjectOut:
     record = await _owned(repo, project_id, session_id)
     return await _out(repo, record)
+
+
+@router.post("/{project_id}/open")
+async def mark_project_opened(
+    project_id: str,
+    session_id: str = Depends(get_session_id),
+    repo=Depends(get_repository),
+) -> dict:
+    """Persist "recently opened" across devices. Touches one column only."""
+    await _owned(repo, project_id, session_id)
+    touched = await repo.touch_opened(project_id)
+    if touched is None:
+        raise HTTPException(status_code=404, detail="Brief not found in this session.")
+    return touched
 
 
 @router.patch("/{project_id}", response_model=ProjectOut)

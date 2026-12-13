@@ -108,8 +108,8 @@ export default function TopBar({ search = "", onSearch, onMenu, onBell, attentio
             type="button"
             onClick={onBell}
             className="icon-btn relative"
-            title="Pending tasks"
-            aria-label={`Pending tasks, jump to the pipeline${attentionCount ? `, ${attentionCount} need attention` : ""}`}
+            title="Open briefs"
+            aria-label={`Open briefs, jump to the pipeline${attentionCount ? `, ${attentionCount} drafting or pending` : ""}`}
           >
             <ClipboardList className="h-4 w-4" />
             {attentionCount > 0 && (

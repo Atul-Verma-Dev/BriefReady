@@ -339,6 +339,11 @@ def serialize_project(record: dict[str, Any]) -> dict[str, Any]:
         "question_count": view["question_count"] if view else 0,
         "answered_count": view["answered_count"] if view else 0,
         "client_submitted_at": record.get("client_submitted_at"),
+        "last_opened_at": (
+            None
+            if record.get("last_opened_at") is None
+            else str(record.get("last_opened_at"))
+        ),
         "created_at": str(record.get("created_at")),
         "updated_at": str(record.get("updated_at")),
     }
