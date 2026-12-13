@@ -145,6 +145,9 @@ export default function Workspace() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
+  // Seconds left before the analyze button re-enables after a 429 / 503.
+  const [coolDown, setCoolDown] = useState(0);
+  const [dailyLimit, setDailyLimit] = useState(false);
   const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [accepting, setAccepting] = useState(false);
@@ -310,6 +313,15 @@ export default function Workspace() {
     setDirty(true);
   }
 
+  useEffect(() => {
+    if (coolDown <= 0) return undefined;
+    const timer = window.setTimeout(
+      () => setCoolDown((value) => (value > 0 ? value - 1 : 0)),
+      1000
+    );
+    return () => window.clearTimeout(timer);
+  }, [coolDown]);
+
   // Re-analyze always reads the original brief text. Client replies live in
   // negotiation_turns, so they are never erased and never fed back into the
   // parse. The click runs the extraction at once: no dialog, no extra step.
@@ -349,11 +361,28 @@ export default function Workspace() {
         type: "success",
       });
     } catch (requestError) {
-      toast({
-        title: "Extraction failed",
-        description: requestError.message,
-        type: "error",
-      });
+      const status = requestError?.status;
+      if (status === 429 || status === 503) {
+        const seconds = Number(requestError.retryAfter) || (status === 429 ? 20 : 10);
+        const daily = requestError.quotaScope === "day";
+        setDailyLimit(daily);
+        setCoolDown(seconds);
+        toast({
+          title: daily
+            ? "Daily AI request limit reached"
+            : status === 429
+              ? "Too many requests"
+              : "AI is busy",
+          description: daily ? "Please try again later." : `Please try again in ${seconds}s.`,
+          type: "error",
+        });
+      } else {
+        toast({
+          title: "Extraction failed",
+          description: requestError.message,
+          type: "error",
+        });
+      }
     } finally {
       setAnalyzing(false);
     }
@@ -599,16 +628,20 @@ export default function Workspace() {
             icon={parsing ? undefined : Sparkles}
             loading={parsing}
             onClick={analyze}
-            disabled={loading || !project || parsing || briefLocked}
+            disabled={loading || !project || parsing || briefLocked || coolDown > 0}
           >
             <span className="hidden sm:inline">
-              {parsing
-                ? project?.analysis
-                  ? "Re-analyzing…"
-                  : "Parsing…"
-                : project?.analysis
-                  ? "Re-analyze"
-                  : "Analyze scope"}
+              {dailyLimit && coolDown > 0
+                ? "Daily limit reached"
+                : coolDown > 0
+                ? `Retry in ${coolDown}s`
+                : parsing
+                  ? project?.analysis
+                    ? "Re-analyzing…"
+                    : "Parsing…"
+                  : project?.analysis
+                    ? "Re-analyze"
+                    : "Analyze scope"}
             </span>
             <span className="sm:hidden">Parse</span>
           </GlowButton>

@@ -5,6 +5,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from .ai import AIRateLimited, AIUnavailable
 
 from .config import settings
 from .db import build_repository
@@ -54,6 +57,31 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(AIRateLimited)
+async def rate_limited_handler(request: Request, exc: AIRateLimited) -> JSONResponse:
+    """Live AI is rate-limited: a retryable 429 with a cooldown, never rules."""
+    daily = exc.quota_scope == "day"
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": str(exc),
+            "retry_after_seconds": exc.retry_after,
+            "quota_scope": "day" if daily else "minute",
+        },
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
+@app.exception_handler(AIUnavailable)
+async def ai_unavailable_handler(request: Request, exc: AIUnavailable) -> JSONResponse:
+    """Every live provider failed: a retryable 503, never a rules result."""
+    return JSONResponse(
+        status_code=503,
+        content={"detail": str(exc), "retry_after_seconds": exc.retry_after},
+        headers={"Retry-After": str(exc.retry_after)},
+    )
 
 
 @app.get("/", tags=["meta"])

@@ -222,16 +222,65 @@ function collect(items, keys) {
   });
 }
 
+// Raw extraction keys are lowercase ("deployment environment"). The printed
+// contract reads them in clean Title Case, with known acronyms kept uppercase.
+const ACRONYMS = new Set([
+  "api",
+  "cms",
+  "crm",
+  "seo",
+  "qa",
+  "ui",
+  "ux",
+  "mvp",
+  "saas",
+  "ios",
+  "sms",
+  "pdf",
+  "sdk",
+  "cdn",
+  "url",
+  "urls",
+]);
+const SEVERITY_LEVELS = ["critical", "high", "medium", "low"];
+
+function titleCase(value = "") {
+  return String(value)
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .map((word) =>
+      word
+        .split(/([/-])/)
+        .map((part) => {
+          if (!part || part === "/" || part === "-") return part;
+          const lower = part.toLowerCase();
+          if (ACRONYMS.has(lower)) return lower.toUpperCase();
+          return part.charAt(0).toUpperCase() + part.slice(1);
+        })
+        .join("")
+    )
+    .join(" ");
+}
+
+function severityPill(raw) {
+  const lowered = String(raw || "medium").trim().toLowerCase();
+  const level = SEVERITY_LEVELS.includes(lowered) ? lowered : "medium";
+  return `<span class="sev sev-${level}">${level}</span>`;
+}
+
 function printRow(label, value, note) {
   const extra = note
     ? `<div class="cell-note">${escapeHtml(note)}</div>`
     : "";
-  return `<tr><th>${escapeHtml(label)}${extra}</th><td>${escapeHtml(value)}</td></tr>`;
+  return `<tr><th>${escapeHtml(titleCase(label))}${extra}</th><td>${escapeHtml(value)}</td></tr>`;
 }
 
 function printTable(rows, empty) {
   if (!rows.length) return `<p class="empty">${escapeHtml(empty)}</p>`;
-  return `<table class="grid"><tbody>${rows.join("")}</tbody></table>`;
+  // Fixed 32 / 68 split: the variable column holds the short label, the answer
+  // column takes the long text. Colgroup widths win over any table CSS.
+  return `<table class="grid"><colgroup><col style="width:32%"><col style="width:68%"></colgroup><tbody>${rows.join("")}</tbody></table>`;
 }
 
 function shortDate(value) {
@@ -278,7 +327,7 @@ function buildPrintDoc({ snapshot, project }) {
 
   const outOfScope = risks.length
     ? `<ul class="plain">${risks
-        .map((risk) => `<li>${escapeHtml(risk.label || "Scope detail")}</li>`)
+        .map((risk) => `<li>${escapeHtml(titleCase(risk.label || "Scope detail"))}</li>`)
         .join("")}</ul>`
     : `<p class="empty">Nothing is listed as excluded. The scope boundaries above are the full contract.</p>`;
 
@@ -305,14 +354,17 @@ function buildPrintDoc({ snapshot, project }) {
     ? `<aside class="callout">
         <h2>Assumed Risks &amp; Explicit Exclusions (Unpriced Variables)</h2>
         <p class="callout-lede">The provider accepted this scope with the variables below still open. They are <strong>excluded from the fixed price</strong> and are not committed deliverables. Any work needed to close them is a separate, chargeable change order.</p>
-        <table class="grid">
+        <table class="grid exclusions">
+          <colgroup><col style="width:26%"><col style="width:14%"><col style="width:60%"></colgroup>
           <thead><tr><th>Unpriced variable</th><th>Severity</th><th>Open question</th></tr></thead>
           <tbody>${risks
             .map(
               (risk) =>
-                `<tr><td>${escapeHtml(risk.label || "Scope detail")}</td><td>${escapeHtml(
-                  String(risk.severity || "medium").toUpperCase()
-                )}</td><td>${escapeHtml(risk.question || "To be confirmed.")}</td></tr>`
+                `<tr><td class="var">${escapeHtml(
+                  titleCase(risk.label || "Scope detail")
+                )}</td><td>${severityPill(risk.severity)}</td><td>${escapeHtml(
+                  risk.question || "To be confirmed."
+                )}</td></tr>`
             )
             .join("")}</tbody>
         </table>
@@ -414,6 +466,8 @@ const PRINT_STYLE = `
       line-height: 1.15;
       letter-spacing: -.01em;
       color: #111827;
+      break-after: avoid;
+      page-break-after: avoid;
     }
     body.printing-sow #sow-print-root .lede {
       margin: 7pt 0 0;
@@ -462,6 +516,7 @@ const PRINT_STYLE = `
       text-transform: uppercase;
       color: #111827;
       break-after: avoid;
+      page-break-after: avoid;
       break-inside: avoid;
     }
     body.printing-sow #sow-print-root h2 span { color: #4B5563; }
@@ -474,22 +529,32 @@ const PRINT_STYLE = `
       text-transform: uppercase;
       color: #4B5563;
       break-after: avoid;
+      page-break-after: avoid;
+    }
+    body.printing-sow #sow-print-root table {
+      width: 100% !important;
+      table-layout: fixed;
+      border-collapse: collapse;
     }
     body.printing-sow #sow-print-root table.grid {
-      width: 100%;
-      border-collapse: collapse;
+      width: 100% !important;
+      margin: 0;
       font-size: 9pt;
-      break-inside: avoid;
+      /* A long table may break between rows, never inside one. */
+      break-inside: auto;
+      page-break-inside: auto;
     }
     body.printing-sow #sow-print-root table.grid th,
     body.printing-sow #sow-print-root table.grid td {
       border: 0.5pt solid #E5E7EB;
-      padding: 4pt 6pt;
+      padding: 5pt 7pt;
       text-align: left;
       vertical-align: top;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
+      hyphens: auto;
     }
     body.printing-sow #sow-print-root table.grid th {
-      width: 34%;
       font-family: Helvetica, Arial, sans-serif;
       font-size: 8pt;
       font-weight: 700;
@@ -497,14 +562,41 @@ const PRINT_STYLE = `
       background: #F9FAFB;
     }
     body.printing-sow #sow-print-root table.grid td { color: #111827; }
+    body.printing-sow #sow-print-root table.grid thead { display: table-header-group; }
+    body.printing-sow #sow-print-root table.grid tfoot { display: table-footer-group; }
     body.printing-sow #sow-print-root table.grid thead th {
-      width: auto;
       font-size: 7pt;
       letter-spacing: .1em;
       text-transform: uppercase;
       color: #4B5563;
+      background: #FFFFFF;
+      border-bottom: 0.75pt solid #D1D5DB;
     }
-    body.printing-sow #sow-print-root tr { break-inside: avoid; }
+    body.printing-sow #sow-print-root table.grid tr,
+    body.printing-sow #sow-print-root .sow-row {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    body.printing-sow #sow-print-root table.exclusions td.var {
+      font-family: Helvetica, Arial, sans-serif;
+      font-size: 8.5pt;
+      font-weight: 600;
+    }
+    body.printing-sow #sow-print-root .sev {
+      display: inline-block;
+      padding: 1.5pt 5pt;
+      border-radius: 8pt;
+      font-family: Helvetica, Arial, sans-serif;
+      font-size: 6.5pt;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      line-height: 1.35;
+    }
+    body.printing-sow #sow-print-root .sev-critical { background: #FEE2E2; color: #991B1B; }
+    body.printing-sow #sow-print-root .sev-high { background: #FFEDD5; color: #9A3412; }
+    body.printing-sow #sow-print-root .sev-medium { background: #FEF3C7; color: #92400E; }
+    body.printing-sow #sow-print-root .sev-low { background: #F3F4F6; color: #4B5563; }
     body.printing-sow #sow-print-root .cell-note {
       margin-top: 2pt;
       font-family: Georgia, serif;
@@ -523,11 +615,13 @@ const PRINT_STYLE = `
     }
     body.printing-sow #sow-print-root .callout {
       margin: 0 0 14pt;
-      padding: 9pt 11pt;
-      border: 0.75pt solid #D97706;
+      padding: 11pt 13pt;
+      border: 0.5pt solid #FDE68A;
       border-left: 3pt solid #D97706;
-      background: #FFFBEB;
-      break-inside: avoid;
+      background: #FFFBEB !important;
+      /* The box may split between rows; rows and headings stay whole. */
+      break-inside: auto;
+      page-break-inside: auto;
     }
     body.printing-sow #sow-print-root .callout h2 {
       border: 0;
@@ -535,8 +629,22 @@ const PRINT_STYLE = `
       color: #92400E;
     }
     body.printing-sow #sow-print-root .callout-lede { margin: 0 0 6pt; font-size: 9pt; color: #4B5563; }
-    body.printing-sow #sow-print-root .callout table.grid th { background: #FFFFFF; }
-    body.printing-sow #sow-print-root .signatures { break-inside: avoid; }
+    body.printing-sow #sow-print-root .callout table.grid {
+      width: 100% !important;
+      table-layout: fixed;
+      background: #FFFFFF !important;
+      margin-top: 6pt;
+    }
+    body.printing-sow #sow-print-root .callout table.grid th,
+    body.printing-sow #sow-print-root .callout table.grid td {
+      border: 0.5pt solid #E5E7EB;
+      background: #FFFFFF !important;
+    }
+    body.printing-sow #sow-print-root .callout h2 { break-after: avoid; page-break-after: avoid; }
+    body.printing-sow #sow-print-root .signatures {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
     body.printing-sow #sow-print-root .sigrow {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -587,7 +695,7 @@ const PRINT_STYLE = `
       border-left: 2pt solid #E5E7EB;
       color: #4B5563;
     }
-    @page { size: A4; margin: 18mm 16mm; }
+    @page { size: A4; margin: 16mm 15mm; }
   }
 `;
 

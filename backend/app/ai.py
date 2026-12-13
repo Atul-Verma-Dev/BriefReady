@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from typing import Any
@@ -145,6 +146,118 @@ _FEATURES = [
 ]
 
 
+DEFAULT_RETRY_AFTER_SECONDS = 20
+UNAVAILABLE_RETRY_AFTER_SECONDS = 10
+DAILY_RETRY_AFTER_SECONDS = 60
+RETRY_MIN_SECONDS = 5
+RETRY_MAX_SECONDS = 90
+
+
+class AIRateLimited(Exception):
+    """A live provider rate-limited us (HTTP 429). No rules fallback is allowed."""
+
+    def __init__(
+        self,
+        retry_after: int = DEFAULT_RETRY_AFTER_SECONDS,
+        quota_scope: str = "minute",
+    ) -> None:
+        super().__init__(
+            "Daily AI request limit reached — please try again later."
+            if quota_scope == "day"
+            else "Too many requests — please try again later."
+        )
+        self.retry_after = max(1, int(retry_after))
+        self.quota_scope = "day" if quota_scope == "day" else "minute"
+
+
+class AIUnavailable(Exception):
+    """Every live provider failed for a non-rate-limit reason."""
+
+    def __init__(self, retry_after: int = UNAVAILABLE_RETRY_AFTER_SECONDS) -> None:
+        super().__init__(
+            "AI analysis is temporarily busy — please try again in a moment."
+        )
+        self.retry_after = max(1, int(retry_after))
+
+
+def live_ai_required() -> bool:
+    """A configured key, or production, forbids the deterministic rules result.
+
+    The local engine stays available only for keyless, non-production runs
+    (tests and local demos), so it can never write telemetry in production.
+    """
+    return bool(settings.groq_api_key or settings.gemini_api_key) or (
+        settings.environment == "production"
+    )
+
+
+def _clamp_retry_seconds(value: float) -> int:
+    """Per-minute waits stay useful: 5s minimum, 90s maximum."""
+    return min(max(int(math.ceil(value)), RETRY_MIN_SECONDS), RETRY_MAX_SECONDS)
+
+
+def _gemini_rate_limit_details(response: httpx.Response) -> tuple[int | None, bool]:
+    """Read Gemini's error.details: (RetryInfo delay, daily quota hit).
+
+    Never raises: a non-JSON body simply means "no detail found".
+    """
+    try:
+        payload = response.json()
+    except Exception:  # noqa: BLE001 - a 429 body may not be JSON at all
+        return None, False
+
+    details = ((payload or {}).get("error") or {}).get("details") or []
+    if not isinstance(details, list):
+        return None, False
+
+    delay: int | None = None
+    daily = False
+    for item in details:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("@type") or "")
+        if kind.endswith("RetryInfo") and delay is None:
+            raw = str(item.get("retryDelay") or "").strip().rstrip("sS").strip()
+            try:
+                delay = int(math.ceil(float(raw)))
+            except (TypeError, ValueError):
+                delay = None
+        if kind.endswith("QuotaFailure"):
+            violations = item.get("violations") or []
+            if not isinstance(violations, list):
+                continue
+            for violation in violations:
+                if not isinstance(violation, dict):
+                    continue
+                haystack = " ".join(
+                    str(violation.get(key) or "")
+                    for key in ("quotaId", "quotaMetric", "description", "subject")
+                ).lower()
+                if "perday" in haystack or "per day" in haystack:
+                    daily = True
+    return delay, daily
+
+
+def parse_rate_limit(response: httpx.Response) -> tuple[int, str]:
+    """Return (retry_after_seconds, quota_scope) for an upstream 429.
+
+    Priority: Retry-After header, Gemini RetryInfo, daily QuotaFailure, default.
+    """
+    header = (response.headers.get("retry-after") or "").strip()
+    if header:
+        try:
+            return _clamp_retry_seconds(float(header)), "minute"
+        except (TypeError, ValueError):
+            pass
+
+    delay, daily = _gemini_rate_limit_details(response)
+    if daily:
+        return DAILY_RETRY_AFTER_SECONDS, "day"
+    if delay is not None:
+        return _clamp_retry_seconds(delay), "minute"
+    return DEFAULT_RETRY_AFTER_SECONDS, "minute"
+
+
 class _ModelUnavailable(Exception):
     """Raised when Groq reports a retired or unknown model id."""
 
@@ -252,7 +365,7 @@ async def _post_groq(
         ):
             raise _ModelUnavailable(f"{model}: {response.text[:200]}")
     if response.status_code == 429:
-        raise RuntimeError("Groq rate limit reached.")
+        raise AIRateLimited(*parse_rate_limit(response))
     if response.status_code >= 400:
         raise RuntimeError(f"Groq HTTP {response.status_code}: {response.text[:300]}")
 
@@ -274,7 +387,9 @@ async def _groq_extract(
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": f'CLIENT BRIEF (verbatim):\n"""\n{brief[:12000]}\n"""',
+            # The whole brief goes in: Groq only sees briefs under the 18,000
+            # character TPM budget, so there is no truncation here.
+            "content": f'CLIENT BRIEF (verbatim):\n"""\n{brief}\n"""',
         },
     ]
     last_error: Exception | None = None
@@ -288,6 +403,8 @@ async def _groq_extract(
             for attempt in range(2):
                 try:
                     content = await _post_groq(client, model, messages)
+                except AIRateLimited:
+                    raise
                 except _ModelUnavailable as exc:
                     last_error = exc
                     logger.info("Groq model unavailable, trying next: %s", exc)
@@ -349,7 +466,9 @@ async def _post_gemini(
 ) -> str:
     """Second pipeline: Gemini Flash Lite, constrained to a JSON object."""
     prompt_parts: list[str] = [SYSTEM_PROMPT]
-    prompt_parts.append(f'CLIENT BRIEF (verbatim):\n"""\n{brief[:12000]}\n"""')
+    # Gemini Flash Lite has a 1M-token window: the stored brief is sent uncut
+    # (up to 300,000 characters). No 12k truncation.
+    prompt_parts.append(f'CLIENT BRIEF (verbatim):\n"""\n{brief}\n"""')
 
     response = await client.post(
         GEMINI_URL.format(model=model),
@@ -375,7 +494,7 @@ async def _post_gemini(
         ):
             raise _ModelUnavailable(f"{model}: {response.text[:200]}")
     if response.status_code == 429:
-        raise RuntimeError("Gemini rate limit reached.")
+        raise AIRateLimited(*parse_rate_limit(response))
     if response.status_code >= 400:
         raise RuntimeError(f"Gemini HTTP {response.status_code}: {response.text[:300]}")
 
@@ -995,6 +1114,8 @@ async def analyze_brief(
 
     words = brief_words or len(clean.split())
     started = time.perf_counter()
+    # Remember a live 429 so it survives the Gemini attempt and the final raise.
+    limited: AIRateLimited | None = None
 
     # Groq limit 8,000 tokens − 1,491-token system/static overhead − 1,900-token
     # completion reserve = 4,609 safe tokens ≈ 18,000 characters (see the router
@@ -1027,6 +1148,10 @@ async def analyze_brief(
             result["latency_ms"] = latency_ms
             result["validation_failures"] = failures
             return result
+        except AIRateLimited as exc:
+            # Tier 1 is rate-limited: keep going to Tier 2, never to rules.
+            limited = exc
+            logger.warning("Groq rate limited; trying Gemini: %s", exc)
         except _SchemaValidationError as exc:
             latency_ms = int((time.perf_counter() - started) * 1000)
             logger.error(
@@ -1071,6 +1196,9 @@ async def analyze_brief(
             result["latency_ms"] = latency_ms
             result["validation_failures"] = failures
             return result
+        except AIRateLimited as exc:
+            limited = exc
+            logger.warning("Gemini rate limited: %s", exc)
         except _SchemaValidationError as exc:
             latency_ms = int((time.perf_counter() - started) * 1000)
             logger.error(
@@ -1086,9 +1214,20 @@ async def analyze_brief(
                 validation_failed=True,
                 brief_words=words,
             )
-        except Exception as exc:  # noqa: BLE001 - the deterministic model is the last resort
-            logger.warning("Gemini fallback unavailable, using the deterministic rules engine: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - handled below by the live gate
+            logger.warning("Gemini unavailable: %s", exc)
 
+    # ── Production gate ───────────────────────────────────────────────────────
+    # With any live key configured, or in production, the deterministic engine
+    # never runs: it would write briefready-rules-v1 telemetry and persist a
+    # rules result. The caller gets a retryable HTTP error instead.
+    if live_ai_required():
+        if limited is not None:
+            # Re-raise the captured exception so quota_scope survives the tier hop.
+            raise limited
+        raise AIUnavailable()
+
+    # Keyless, non-production only (tests, local demos).
     latency_ms = int((time.perf_counter() - started) * 1000)
     await record_analysis_event(
         repo,

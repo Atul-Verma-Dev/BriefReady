@@ -57,7 +57,17 @@ export default function NewBriefModal({ open, onClose }) {
       onClose?.();
       navigate(`/workspace/${project.id}`);
     } catch (requestError) {
-      setError(requestError.message || "Could not create the workspace.");
+      const status = requestError?.status;
+      if (status === 429 || status === 503) {
+        const seconds = Number(requestError.retryAfter) || (status === 429 ? 20 : 10);
+        setError(
+          requestError.quotaScope === "day"
+            ? "Daily AI request limit reached — please try again later."
+            : `Too many requests — please try again in ${seconds}s.`
+        );
+      } else {
+        setError(requestError.message || "Could not create the workspace.");
+      }
     } finally {
       setBusy(false);
     }

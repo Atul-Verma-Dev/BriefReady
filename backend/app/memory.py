@@ -25,7 +25,11 @@ EMBEDDING_DIM = 768
 EMBEDDING_TIMEOUT_SECONDS = 5.0
 MIN_SIMILARITY = 0.70
 SIMILAR_LIMIT = 3
-MAX_EMBEDDING_CHARS = 6000
+# gemini-embedding-2 accepts 8,192 tokens per request on a 30K TPM quota.
+# 24,000 characters of prose (with URLs and dense punctuation) stays inside it.
+MAX_EMBEDDING_CHARS = 24000
+EMBEDDING_SLICE_CHARS = 8000
+EMBEDDING_SLICE_JOIN = "\n\n[...]\n\n"
 
 _GEMINI_EMBED_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:embedContent"
@@ -35,6 +39,29 @@ _GEMINI_EMBED_URL = (
 def embedding_enabled() -> bool:
     """Both the key and the model name must come from the environment."""
     return bool(settings.gemini_api_key and settings.embedding_model)
+
+
+def build_embedding_text(text: str) -> str:
+    """Fit the text into one embedding request without losing the tail.
+
+    Short text is embedded as-is. Long text becomes a start + middle + bottom
+    slice: the intro, the core features and the pricing/timeline tail. The main
+    LLM prompt and the stored brief_text are never shortened.
+    """
+    clean = (text or "").strip()
+    if len(clean) <= MAX_EMBEDDING_CHARS:
+        return clean
+
+    size = EMBEDDING_SLICE_CHARS
+    start = clean[:size]
+    middle_start = max(0, (len(clean) // 2) - (size // 2))
+    middle = clean[middle_start : middle_start + size]
+    bottom = clean[-size:]
+    parts: list[str] = []
+    for part in (start, middle, bottom):
+        if part and part not in parts:
+            parts.append(part)
+    return EMBEDDING_SLICE_JOIN.join(parts)
 
 
 def _l2_normalise(values: list[float]) -> list[float]:
@@ -69,7 +96,7 @@ async def embed_text(text: str) -> tuple[list[float] | None, str]:
     model = settings.embedding_model
     payload = {
         "model": f"models/{model}",
-        "content": {"parts": [{"text": clean[:MAX_EMBEDDING_CHARS]}]},
+        "content": {"parts": [{"text": build_embedding_text(clean)}]},
         "outputDimensionality": EMBEDDING_DIM,
     }
     try:

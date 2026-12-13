@@ -58,6 +58,9 @@ export default function ClientQA() {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
   const [formError, setFormError] = useState("");
+  // Seconds left before submit re-enables after a 429 / 503 from the AI.
+  const [coolDown, setCoolDown] = useState(0);
+  const [dailyLimit, setDailyLimit] = useState(false);
 
   const load = useCallback(
     async ({ silent = false } = {}) => {
@@ -78,6 +81,15 @@ export default function ClientQA() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (coolDown <= 0) return undefined;
+    const timer = window.setTimeout(
+      () => setCoolDown((value) => (value > 0 ? value - 1 : 0)),
+      1000
+    );
+    return () => window.clearTimeout(timer);
+  }, [coolDown]);
 
   // The freelancer may open another round while the client has the tab open.
   useEffect(() => {
@@ -148,14 +160,14 @@ export default function ClientQA() {
   );
 
   const canSubmit = useMemo(() => {
-    if (submitting || locked) return false;
+    if (submitting || locked || coolDown > 0) return false;
     const body = JSON.parse(payloadKey);
     return (
       Object.keys(body.answers || {}).length > 0 ||
       body.reply.length >= 3 ||
       body.notes.length >= 3
     );
-  }, [payloadKey, submitting, locked]);
+  }, [payloadKey, submitting, locked, coolDown]);
 
   async function submit(event) {
     event.preventDefault();
@@ -173,7 +185,13 @@ export default function ClientQA() {
       if (refreshed) setData(refreshed);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (requestError) {
-      setFormError(requestError.message || "Could not send your reply.");
+      const status = requestError?.status;
+      if (status === 429 || status === 503) {
+        setDailyLimit(requestError.quotaScope === "day");
+        setCoolDown(Number(requestError.retryAfter) || (status === 429 ? 20 : 10));
+      } else {
+        setFormError(requestError.message || "Could not send your reply.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -682,12 +700,24 @@ export default function ClientQA() {
                       </p>
                     </div>
                     <GlowButton type="submit" size="md" loading={submitting} icon={Send} disabled={!canSubmit}>
-                      {mode === "structured" ? "Send answers" : "Send reply"}
+                      {dailyLimit && coolDown > 0
+                        ? "Daily limit reached"
+                        : coolDown > 0
+                        ? `Retry in ${coolDown}s`
+                        : mode === "structured"
+                          ? "Send answers"
+                          : "Send reply"}
                     </GlowButton>
                   </div>
-                  {formError && (
+                  {coolDown > 0 ? (
+                    <p className="mt-2 text-[10.5px] leading-relaxed text-accent-rose">
+                      {dailyLimit
+                        ? "Daily AI request limit reached — please try again later."
+                        : `Too many requests — please try again in ${coolDown}s.`}
+                    </p>
+                  ) : formError ? (
                     <p className="mt-2 text-[10.5px] leading-relaxed text-accent-rose">{formError}</p>
-                  )}
+                  ) : null}
                 </div>
               </div>
             </form>

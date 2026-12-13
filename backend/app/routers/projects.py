@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from ..ai import analyze_brief
+from ..ai import AIRateLimited, AIUnavailable, analyze_brief
 from ..analysis import build_analysis_view, serialize_project, utc_iso
 from ..brief_context import build_brief_context
 from ..deps import get_repository, get_session_id
@@ -217,6 +217,10 @@ async def analyze_project(
             repo=repo,
             brief_words=len(brief.split()),
         )
+    except (AIRateLimited, AIUnavailable):
+        # Mapped to 429 / 503 by the handlers in main.py. No partial write has
+        # happened yet: the brief row is only updated after a live result.
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - never 500 the demo on an AI outage

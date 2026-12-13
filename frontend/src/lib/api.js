@@ -4,11 +4,16 @@ const RAW_BASE = import.meta.env.VITE_API_URL || "";
 const BASE = RAW_BASE.replace(/\/$/, "");
 
 export class ApiError extends Error {
-  constructor(message, status = 0, details = null) {
+  constructor(message, status = 0, details = null, retryAfter = 0, quotaScope = "minute") {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.details = details;
+    // Seconds to wait on 429 / 503, so the UI can count down and re-enable.
+    this.retryAfter = retryAfter;
+    this.retryAfterSeconds = retryAfter;
+    // "minute" or "day": a daily limit needs a different message.
+    this.quotaScope = quotaScope === "day" ? "day" : "minute";
   }
 }
 
@@ -69,7 +74,17 @@ async function request(path, options = {}) {
         payload?.detail ?? payload?.message ?? payload,
         `Request failed (${response.status})`
       );
-      throw new ApiError(message, response.status, payload);
+      const fallbackRetry = response.status === 429 ? 20 : response.status === 503 ? 10 : 0;
+      const bodyRetry = Number(payload?.retry_after_seconds);
+      const headerRetry = Math.ceil(Number(response.headers.get("retry-after")));
+      const retryAfter =
+        bodyRetry > 0
+          ? Math.ceil(bodyRetry)
+          : headerRetry > 0
+            ? headerRetry
+            : fallbackRetry;
+      const quotaScope = payload?.quota_scope === "day" ? "day" : "minute";
+      throw new ApiError(message, response.status, payload, retryAfter, quotaScope);
     }
     return payload;
   } catch (error) {
