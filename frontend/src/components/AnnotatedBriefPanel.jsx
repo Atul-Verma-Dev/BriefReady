@@ -211,7 +211,17 @@ export default function AnnotatedBriefPanel({
       if (cancelled) return;
       const rootRect = root.getBoundingClientRect();
       const maxLeft = Math.max(10, root.clientWidth - 12);
+      // Phones get smaller remarks and per-line marks: one bounding-box ring
+      // stretched over a wrapped phrase reads as a tall, wrong oval.
+      const narrow = window.matchMedia("(max-width: 767px)").matches;
       const placed = [];
+
+      root.querySelectorAll("[data-rule]").forEach((node) => {
+        node.classList.toggle(
+          "flagged-wrapped",
+          narrow && node.getClientRects().length > 1
+        );
+      });
 
       root.querySelectorAll("[data-note-target]").forEach((node) => {
         const note = root.querySelector(`[data-note="${node.dataset.noteTarget}"]`);
@@ -240,14 +250,22 @@ export default function AnnotatedBriefPanel({
 
         note.style.left = `${Math.round(left)}px`;
         note.style.top = `${Math.round(top)}px`;
+        // A phone line is too short to stagger twice: drop the duplicate instead
+        // of stacking two remarks on the same spot.
+        const stillOverlapping = placed.some(
+          (other) => left < other.right + 6 && left + width > other.left - 6 && top < other.bottom + 3 && top + height > other.top - 3
+        );
+        note.style.visibility = narrow && stillOverlapping ? "hidden" : "visible";
         placed.push({ left, top, right: left + width, bottom: top + height });
       });
     };
 
     place();
     document.fonts?.ready.then(place).catch(() => {});
+    window.addEventListener("resize", place);
     return () => {
       cancelled = true;
+      window.removeEventListener("resize", place);
     };
   }, [tokens]);
 
@@ -257,24 +275,24 @@ export default function AnnotatedBriefPanel({
 
   return (
     <section className="glass relative flex min-h-[440px] flex-col overflow-hidden rounded-2xl sm:min-h-[520px] lg:min-h-0">
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-3">
-        <span className="inline-flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.16em] text-ink-300">
-          <FileText className="h-3 w-3 text-accent-rose/80" aria-hidden="true" />
-          Client brief
-          <span className="text-ink-500">№ {number}</span>
+      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-3 max-md:flex-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-2">
+        <span className="inline-flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.16em] text-ink-300 max-md:min-w-0 max-md:shrink max-md:gap-1 max-md:overflow-hidden max-md:whitespace-nowrap max-md:px-1.5 max-md:py-0.5 max-md:text-[9px] max-md:tracking-normal">
+          <FileText className="h-3 w-3 shrink-0 text-accent-rose/80" aria-hidden="true" />
+          <span className="max-md:min-w-0 max-md:truncate">Client brief</span>
+          <span className="max-md:shrink-0 text-ink-500">№ {number}</span>
         </span>
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-1.5 max-md:shrink-0 max-md:gap-1">
           <button
             type="button"
             onClick={() => textareaRef.current?.focus()}
-            className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[8.5px] uppercase tracking-[0.16em] text-ink-400 transition hover:border-white/[0.16] hover:text-white"
+            className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 font-mono text-[8.5px] uppercase tracking-[0.16em] text-ink-400 transition hover:border-white/[0.16] hover:text-white max-md:whitespace-nowrap max-md:px-1.5 max-md:py-0.5 max-md:text-[9px] max-md:tracking-normal"
           >
             Raw input
           </button>
           <span
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[8.5px] uppercase tracking-[0.16em]",
+              "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[8.5px] uppercase tracking-[0.16em] max-md:whitespace-nowrap max-md:px-1.5 max-md:py-0.5 max-md:text-[9px] max-md:tracking-normal",
               cached
                 ? "border-white/[0.1] bg-white/[0.03] text-ink-300"
                 : analysis
@@ -310,18 +328,18 @@ export default function AnnotatedBriefPanel({
       </div>
 
       <div className="mx-3 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/[0.07] border-l-2 border-l-red-900/60 bg-ink-950/45 sm:mx-4">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-white/[0.045] px-4 py-2.5 font-mono text-[8px] uppercase tracking-[0.18em] text-ink-500">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-white/[0.045] px-4 py-2.5 font-mono text-[8px] uppercase tracking-[0.18em] text-ink-500 max-md:flex-nowrap max-md:gap-x-1.5 max-md:gap-y-0 max-md:whitespace-nowrap max-md:px-2.5 max-md:py-2 max-md:text-[9px] max-md:tracking-normal">
           <span className="text-ink-400">Inbox</span>
           <span aria-hidden="true">·</span>
           <span>{analysis ? "Structured" : "Unstructured"}</span>
           <span aria-hidden="true" className="text-ink-600">|</span>
-          <span>
+          <span className="max-md:min-w-0 max-md:truncate">
             {analysis ? `${fields} fields detected` : "No fields detected"}
           </span>
 
-          <span className="ml-auto flex items-center gap-2 text-ink-500">
+          <span className="ml-auto flex items-center gap-2 text-ink-500 max-md:shrink-0 max-md:gap-1">
             Risk
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-accent-rose/45 bg-accent-rose/[0.06] font-mono text-[10px] text-accent-rose">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-accent-rose/45 bg-accent-rose/[0.06] font-mono text-[10px] text-accent-rose max-md:h-5 max-md:w-5 max-md:text-[9px]">
               {riskCount}
             </span>
           </span>
@@ -342,7 +360,7 @@ export default function AnnotatedBriefPanel({
               <span
                 key={note.id}
                 data-note={note.id}
-                className="exam-note hidden sm:block"
+                className="exam-note"
                 style={{ "--note-tilt": note.tilt }}
               >
                 {note.text}
@@ -388,7 +406,10 @@ export default function AnnotatedBriefPanel({
               Saved
             </span>
           </div>
-          <div className="pipeline-scroll max-h-56 space-y-1.5 overflow-y-auto overscroll-y-auto p-2">
+          {/* Header stays pinned above; the list caps at ~3 items (max-h, not a
+              fixed height) so 1-2 answers shrink and a 4th scrolls. Scroll
+              chaining stays on so the page is never trapped. */}
+          <div className="pipeline-scroll max-h-[176px] space-y-1.5 overflow-y-auto overscroll-y-auto p-2">
             {orderedClarifications.map((item) => (
               <div
                 key={item.id}
