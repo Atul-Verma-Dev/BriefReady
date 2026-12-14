@@ -72,7 +72,7 @@ const STEPS = [
     icon: Link2,
     title: "Let the client fill the gaps",
     copy:
-      "Send one no-login Q&A link. Answers merge into the brief, questions become confirmed scope, health recalculates and your dashboard updates live.",
+      "Send one no-login Q&A link to capture missing details and run multi-turn negotiation. Replies preview the score, log diffs, and leave your original brief intact.",
   },
 ];
 
@@ -148,11 +148,11 @@ const FAQ = [
   },
   {
     q: "Is my brief sent to an AI provider?",
-    a: "When a Groq API key is configured, yes — the brief is sent to Groq for structured extraction and validated with Pydantic. Without a key, a deterministic rules engine runs instead, so the workflow never dead-ends.",
+    a: "Yes — briefs up to 18k characters route to Groq and longer ones (up to 300k uncut) route to Google Gemini, with every response enforced by Pydantic. In local demos without API keys, a deterministic rules engine runs instead.",
   },
   {
     q: "Does BriefReady replace a contract?",
-    a: "No. BriefReady prices ambiguity and prepares a defensible scope before you sign. It is not legal advice and not a substitute for a statement of work reviewed by a professional.",
+    a: "BriefReady compiles confirmed terms, boundaries, and explicit risk exclusions into a versioned, SHA-256 hashed Statement of Work ready to export as an A4 PDF. It is a scoping and contract-drafting tool—not formal legal advice, so have legal counsel review bespoke or high-stakes agreements.",
   },
 ];
 
